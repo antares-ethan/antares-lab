@@ -1,0 +1,59 @@
+# Local PyTorch (CUDA / MPS / CPU) KV-cache quantization & co-design benchmark config
+# Executes out-of-the-box via:
+#   python benchmarks/bench_kv_quant.py --config configs/kv_quant_local.yaml
+
+suite_name: kv_quant_local
+seed: 42
+
+hardware:
+  device: auto           # Priority: cuda -> mps -> cpu
+  dtype: float16         # Uses float16 on MPS/CUDA; automatically promotes to float32 on CPU
+
+profiling:
+  warmup_runs: 6
+  timed_runs: 20
+
+suite_a:
+  batch_size: 1
+  seq_len: 2048
+  num_heads: 16
+  num_kv_heads: 4        # 4:1 GQA ratio (D_head = 64)
+  head_dim: 64
+  num_layers: 16
+  num_queries: 16
+  group_size: 32
+  num_sink_tokens: 4
+  recent_window: 32
+  num_outlier_channels: 6
+  methods:
+    - fp16_baseline
+    - naive_token_int4
+    - naive_token_int2
+    - kivi_int4
+    - kivi_int2
+    - sink_kivi_int4
+    - sink_kivi_int2
+
+suite_b:
+  batch_size: 1
+  grid_size: 32          # 32x32 = 1024 visual tokens + 4 BOS attention-sink prefix tokens
+  hidden_dim: 1024
+  num_layers: 16
+  num_heads: 16
+  num_kv_heads: 4
+  mlp_ratio: 4.0
+  num_probe_queries: 24
+  group_size: 64         # Canonical KIVI group size matching D_head=64 for visual KV prefix
+  num_sink_tokens: 4
+  recent_window: 8
+
+div_merge:
+  saliency_weight: 0.55
+  merge_threshold: 0.35
+  merge_alpha: 1.0
+  diversity_rounds: 8
+  density_weight: 0.30
+
+outputs:
+  json_path: benchmarks/results/kv_quant_local.json
+  chart_path: docs/kv_quant_codesign.png

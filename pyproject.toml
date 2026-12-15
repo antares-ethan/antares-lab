@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "antares-lab"
-version = "0.1.0"
-description = "Open-source Model Optimization Research Lab: training-free multimodal vision token pruning & residual merging (Generative) and GRPO policy optimization primitives (Decision)."
+version = "0.2.0"
+description = "Open-source Model Optimization Research Lab: VLM vision token pruning (DivMerge), sink-aware asymmetric KV-cache quantization (Sink-KIVI), GRPO RL post-training, and an end-to-end generative recommendation agent (RQ-VAE + Prefix-Trie + GRPO)."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
@@ -18,6 +18,10 @@ keywords = [
   "vlm",
   "vision-token-pruning",
   "token-merging",
+  "kv-cache-quantization",
+  "generative-recommendation",
+  "rq-vae",
+  "rec-agent",
   "model-optimization",
   "grpo",
   "reinforcement-learning",

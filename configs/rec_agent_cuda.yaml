@@ -1,0 +1,86 @@
+# Scaled NVIDIA CUDA (A100 / H100) Generative Recommendation Agent benchmark configuration
+# Larger catalog, deeper Semantic ID hierarchy, higher-capacity Transformer, and larger GRPO groups.
+# Usage on a CUDA node:
+#   python benchmarks/bench_rec_agent.py --config configs/rec_agent_cuda.yaml
+
+suite_name: rec_agent_cuda
+seed: 42
+
+hardware:
+  device: cuda           # Requires NVIDIA CUDA GPU; change to cuda:0 or auto if desired
+
+dataset:
+  num_items: 4096
+  num_categories: 16
+  subclusters_per_category: 8
+  embed_dim: 128
+  cold_start_ratio: 0.20
+  out_of_stock_ratio: 0.16
+  num_train_sessions: 12000
+  num_val_sessions: 1000
+  num_test_sessions: 1000
+  history_len: 10
+  max_relevant_items: 16
+
+rq_vae:
+  hidden_dim: 256
+  embed_dim: 64
+  num_levels: 4
+  codebook_size: 32
+  commitment_weight: 0.25
+  ema_decay: 0.94
+  use_ema: true
+  dead_code_threshold: 2.0
+  kmeans_init: true
+  epochs: 200
+  batch_size: 512
+  lr: 0.002
+  revive_every: 20
+
+model:
+  d_model: 256
+  n_heads: 8
+  n_layers: 6
+  ffn_mult: 2.75
+  max_seq_len: 160
+  dropout: 0.05
+
+sft:
+  epochs: 24
+  batch_size: 128
+  lr: 0.0015
+  weight_decay: 0.01
+
+grpo:
+  num_steps: 120
+  batch_size: 64
+  group_size: 16
+  ppo_epochs: 2
+  lr: 0.0003
+  rollout_temperature: 1.10
+  clip_eps_low: 0.20
+  clip_eps_high: 0.28
+  kl_coef: 0.025
+  eval_every: 10
+  val_eval_sessions: 256
+  val_beam_size: 16
+
+rewards:
+  exact_hit_reward: 1.65
+  same_subcluster_reward: 0.55
+  same_category_reward: 0.20
+  valid_sid_bonus: 0.20
+  invalid_sid_penalty: -1.00
+  constraint_pass_bonus: 0.55
+  constraint_violation_penalty: -0.80
+  cold_start_hit_bonus: 0.60
+  diversity_unique_bonus: 0.15
+  duplicate_in_group_penalty: -0.25
+
+evaluation:
+  top_k: 10
+  beam_size: 20
+
+outputs:
+  json_path: benchmarks/results/rec_agent_cuda.json
+  chart_path: docs/rec_agent_ablation_cuda.png

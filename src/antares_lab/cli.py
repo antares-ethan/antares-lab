@@ -41,6 +41,52 @@ def _cmd_bench(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_bench_kv(args: argparse.Namespace) -> int:
+    from antares_lab.generative.kv_quant.benchmark import (
+        load_kv_quant_config,
+        run_kv_quant_benchmark,
+    )
+
+    cfg = load_kv_quant_config(args.config)
+    report = run_kv_quant_benchmark(
+        cfg,
+        device_override=args.device,
+        generate_plots=not args.no_plots,
+        root_dir=Path(args.root_dir) if args.root_dir else None,
+    )
+    hw = report.hardware
+    print(
+        f"Suite: {report.suite_name} | Device: {hw['device_name']} | PyTorch {hw['torch_version']}"
+    )
+    print("\n### Suite A · Long-Context KV Quantization\n")
+    print(report.to_markdown_suite_a())
+    print("\n### Suite B · Joint DivMerge × Sink-KIVI Co-Design Frontier\n")
+    print(report.to_markdown_suite_b())
+    return 0
+
+
+def _cmd_bench_rec(args: argparse.Namespace) -> int:
+    from antares_lab.rec_agent.benchmark import (
+        load_yaml_config,
+        run_rec_agent_benchmark,
+    )
+
+    cfg = load_yaml_config(args.config)
+    report = run_rec_agent_benchmark(
+        cfg,
+        device_override=args.device,
+        generate_plots=not args.no_plots,
+        root_dir=Path(args.root_dir) if args.root_dir else None,
+    )
+    hw = report.hardware
+    print(
+        f"Suite: {report.suite_name} | Device: {hw['device_name']} | PyTorch {hw['torch_version']}"
+    )
+    print("\n### End-to-End Generative Rec Agent Ablation\n")
+    print(report.to_markdown_table())
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="antares-lab",
@@ -66,6 +112,34 @@ def build_parser() -> argparse.ArgumentParser:
     p_bench.add_argument("--no-plots", action="store_true", help="Skip PNG chart generation.")
     p_bench.add_argument("--root-dir", default=None, help="Output base directory (default: CWD).")
     p_bench.set_defaults(func=_cmd_bench)
+
+    p_kv = sub.add_parser(
+        "bench-kv",
+        help="Run the Sink-Aware KV-cache quantization and DivMerge co-design benchmark.",
+    )
+    p_kv.add_argument(
+        "--config",
+        default="configs/kv_quant_local.yaml",
+        help="Path to YAML KV-quantization benchmark configuration.",
+    )
+    p_kv.add_argument("--device", default=None, help="Override config device (auto/cuda/mps/cpu).")
+    p_kv.add_argument("--no-plots", action="store_true", help="Skip PNG chart generation.")
+    p_kv.add_argument("--root-dir", default=None, help="Output base directory (default: CWD).")
+    p_kv.set_defaults(func=_cmd_bench_kv)
+
+    p_rec = sub.add_parser(
+        "bench-rec",
+        help="Run the end-to-end generative recommendation agent (RQ-VAE + Trie + GRPO) benchmark.",
+    )
+    p_rec.add_argument(
+        "--config",
+        default="configs/rec_agent_local.yaml",
+        help="Path to YAML rec-agent benchmark configuration.",
+    )
+    p_rec.add_argument("--device", default=None, help="Override config device (auto/cuda/mps/cpu).")
+    p_rec.add_argument("--no-plots", action="store_true", help="Skip PNG chart generation.")
+    p_rec.add_argument("--root-dir", default=None, help="Output base directory (default: CWD).")
+    p_rec.set_defaults(func=_cmd_bench_rec)
 
     return parser
 

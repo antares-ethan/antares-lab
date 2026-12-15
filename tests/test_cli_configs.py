@@ -29,6 +29,15 @@ def test_shipped_yaml_configs_are_valid() -> None:
         }
         assert cfg["workload"]["keep_ratios"] == [1.0, 0.75, 0.5, 0.25]
 
+    kv_cfg = load_yaml_config(REPO_ROOT / "configs/kv_quant_local.yaml")
+    assert kv_cfg["suite_name"] == "kv_quant_local"
+    assert "suite_a" in kv_cfg and "suite_b" in kv_cfg
+
+    for rec_rel in ("configs/rec_agent_local.yaml", "configs/rec_agent_cuda.yaml"):
+        rec_cfg = load_yaml_config(REPO_ROOT / rec_rel)
+        assert "suite_name" in rec_cfg
+        assert "rq_vae" in rec_cfg and "grpo" in rec_cfg and "sft" in rec_cfg
+
 
 def test_cli_info_command(capsys: object) -> None:
     code = cli_main(["info", "--device", "cpu"])

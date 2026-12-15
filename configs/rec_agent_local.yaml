@@ -1,0 +1,86 @@
+# Local PyTorch (CUDA / MPS / CPU) runnable Generative Recommendation Agent benchmark
+# Executes out-of-the-box via:
+#   python benchmarks/bench_rec_agent.py --config configs/rec_agent_local.yaml
+
+suite_name: rec_agent_local
+seed: 42
+
+hardware:
+  device: auto           # Priority: cuda -> mps -> cpu
+
+dataset:
+  num_items: 512
+  num_categories: 8
+  subclusters_per_category: 4
+  embed_dim: 64
+  cold_start_ratio: 0.20
+  out_of_stock_ratio: 0.16
+  num_train_sessions: 1800
+  num_val_sessions: 160
+  num_test_sessions: 220
+  history_len: 6
+  max_relevant_items: 12
+
+rq_vae:
+  hidden_dim: 96
+  embed_dim: 32
+  num_levels: 3
+  codebook_size: 24
+  commitment_weight: 0.25
+  ema_decay: 0.92
+  use_ema: true
+  dead_code_threshold: 1.0
+  kmeans_init: true
+  epochs: 130
+  batch_size: 128
+  lr: 0.003
+  revive_every: 15
+
+model:
+  d_model: 96
+  n_heads: 4
+  n_layers: 3
+  ffn_mult: 2.5
+  max_seq_len: 96
+  dropout: 0.08
+
+sft:
+  epochs: 16
+  batch_size: 64
+  lr: 0.0022
+  weight_decay: 0.01
+  label_smoothing: 0.02
+
+grpo:
+  num_steps: 48
+  batch_size: 32
+  group_size: 8
+  ppo_epochs: 2
+  lr: 0.0005
+  rollout_temperature: 1.18
+  clip_eps_low: 0.20
+  clip_eps_high: 0.28
+  kl_coef: 0.035
+  eval_every: 4
+  val_eval_sessions: 64
+  val_beam_size: 10
+
+rewards:
+  exact_hit_reward: 1.65
+  same_subcluster_reward: 0.55
+  same_category_reward: 0.20
+  valid_sid_bonus: 0.20
+  invalid_sid_penalty: -1.00
+  constraint_pass_bonus: 0.55
+  constraint_violation_penalty: -0.80
+  cold_start_hit_bonus: 0.60
+  diversity_unique_bonus: 0.15
+  duplicate_in_group_penalty: -0.25
+
+evaluation:
+  top_k: 10
+  beam_size: 14
+
+outputs:
+  json_path: benchmarks/results/rec_agent_local.json
+  chart_path: docs/rec_agent_ablation.png

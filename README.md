@@ -2,9 +2,9 @@
 
 # Antares Lab
 
-**Open-Source Model Optimization Research Lab for Large Multimodal Models & RL Post-Training**
+**Open-Source Model Optimization Research Lab for Multimodal LLMs, RL Post-Training & End-to-End Generative Recommendation Agents**
 
-*Dual-track algorithmic research & verified PyTorch implementations — authored by [Ethan Pu (`antares-ethan`)](https://github.com/antares-ethan)*
+*Three unified research pillars & verified PyTorch implementations — authored by [Ethan Pu (`antares-ethan`)](https://github.com/antares-ethan)*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](pyproject.toml)
@@ -19,99 +19,113 @@
 
 ## Overview
 
-**Antares Lab** is a structured, hardware-portable research repository exploring efficiency and alignment algorithms across two complementary tracks:
+**Antares Lab (`v0.2`)** is a structured, hardware-portable research codebase exploring inference efficiency, RL post-training, and agentic generative recommendation across three interconnected tracks:
 
-| Track | Module | Status | Focus |
+| Track | Module | Status | Research Focus & Verified Highlights |
 | :--- | :--- | :---: | :--- |
 | **Core** | `antares_lab.core` | Verified | `CUDA → MPS → CPU` device resolver, deterministic seeding, synchronized wall-clock & accelerator memory profiler, JSON/Markdown reporters |
-| **Track 1 · Generative** | `antares_lab.generative.vision_token_pruning` | **Flagship v0.1** | Training-free multimodal vision token pruning & **DivMerge** (Saliency × Cosine-Diversity anchor selection + weighted cosine residual token merging) + drop-in HuggingFace VLM forward hook |
-| **Track 2 · Decision** | `antares_lab.decision` | **Foundation v0.1** | Typed `TrajectoryBatch` / `PolicyOptimizer` contracts and verified **GRPO** (Group Relative Policy Optimization) critic-free advantage & Schulman-$k_3$ KL-regularized clipped surrogate core |
+| **Track 1 · Generative Efficiency** | `antares_lab.generative.vision_token_pruning` | **v0.1** | Training-free VLM vision token pruning & **`DivMerge`** (MMR diversity + weighted cosine residual merging) + drop-in HuggingFace hook (**3.01× E2E speedup, −75% KV, 0.997 query cos**) |
+| **Track 1 · KV Compression** | `antares_lab.generative.kv_quant` | **v0.2 NEW** | **`Sink-KIVI`** asymmetric 2/4/8-bit bit-packed KV-cache quantization (per-channel Key + per-token Value + FP16 sink/recent protection) & **`DivMerge × Sink-KIVI`** co-design (**12.56× KV at 0.9991 cos**, up to **20.21× KV**) |
+| **Track 2 · Decision & RL** | `antares_lab.decision` | **v0.1** | Typed `TrajectoryBatch` / `PolicyOptimizer` contracts and critic-free **`GRPOOptimizer`** (group-relative advantages, Dr. GRPO toggle, Schulman-$k_3$ KL, DAPO asymmetric Clip-Higher) |
+| **Track 3 · Unified Rec-Agent** | `antares_lab.rec_agent` | **v0.2 NEW** | **End-to-End Generative Recommendation Agent** unifying Track 1 & Track 2: multi-level **RQ-VAE Semantic IDs** + dynamic bitmask **Prefix-Trie** decoding + multi-turn **Memory/Tools/Reflection** + direct **`GRPOOptimizer`** RL post-training (**+75% NDCG@10 over SFT+Trie, 100% compliance, 81% cold-start recall**) + [Architecture Blueprint RFC](docs/architecture/generative-rec-agent.md) |
 
-Everything runs cleanly out-of-the-box on **local PyTorch backends (`MPS` / `CPU`)** and scales directly to **NVIDIA CUDA (A100/H100)** via declarative YAML configs.
-
----
-
-## Flagship Module 1: Training-Free Vision Token Pruning & `DivMerge`
-
-Open Vision-Language Models (Qwen2.5-VL, SmolVLM, SigLIP/CLIP-based VLMs) often emit **576 to 2,304+ visual tokens** per image, dominating prefill latency and KV-cache footprint—even though 60–75% of patches in documents, UI screenshots, and natural scenes are low-frequency redundant background.
-
-Pure pruning heuristics face an inherent trade-off at **50%–75% compression**:
-- **`UniformStridePruner`**: Preserves rough global balance, but blindly slices through fine-grained text, icons, and chart details (**24% foreground recall** at 75% pruning).
-- **`NormSaliencyPruner`**: Top-$k$ by $\|x_i\|_2$ is vulnerable to high-norm ViT background register outliers and drops global scene energy.
-- **`AttentionSaliencyPruner` (FastV-style)**: Concentrates on dominant focal hotspots while discarding background mass and peripheral secondary objects, causing global representation drift (**0.339 pooled cosine / 0.749 query-attention cosine** at 75% pruning).
-
-### How `DivMergePruner` Solves This
-
-`DivMergePruner` executes a two-stage, fully vectorized, training-free compression pass over any visual feature sequence $X \in \mathbb{R}^{B \times N \times D}$:
-
-1. **Batched Saliency × Cosine-Diversity (MMR) Anchor Selection**  
-   Computes pairwise cosine similarity $S = \hat{X}\hat{X}^\top$ in native half precision (`fp16`/`bf16` on MPS/CUDA) and iteratively selects $K$ anchors via vectorized Maximal Marginal Relevance combining normalized saliency $s_i$ (explicit VLM query attention or intrinsic norm + distinctiveness), cosine novelty relative to selected anchors, and global cluster redundancy density:
-   $$\text{MMR}(i) = \lambda\, s_i + (1 - \lambda)\left[(1 - \gamma)\frac{1 - \max_{a \in \mathcal{A}} \cos(x_i, x_a)}{2} + \gamma \frac{1 - \bar{s}_i}{2}\right]$$
-2. **Weighted Cosine Residual Token Merging**  
-   Every pruned token $p$ finds its nearest retained anchor $a^*(p) = \arg\max_{a \in \mathcal{A}} \cos(x_p, x_a)$. If similarity exceeds gate $\tau$ (blocking unrelated noise), $p$ is folded into $a^*(p)$ via normalized weighted averaging:
-   $$\tilde{x}_a = \frac{x_a + \sum_{p: a^*(p)=a} w_p x_p}{1 + \sum_{p: a^*(p)=a} w_p}, \qquad m_a = 1 + \sum_{p: a^*(p)=a} w_p$$
-   This preserves feature scale calibration for frozen downstream layers, retains global visual energy, and outputs exact `token_weights` $m_a$ for optional `log(m_a)` proportional attention.
+Everything runs out-of-the-box on **local PyTorch backends (`MPS` / `CPU`)** and scales directly to **NVIDIA CUDA (`A100` / `H100`)** via declarative YAML configs.
 
 ---
 
-## Visual Proof & Real Measured Benchmarks
+## 1. End-to-End Generative Recommendation Agent (`antares_lab.rec_agent`) — v0.2
 
-### 1. Speedup–Fidelity Pareto Frontier (`N = 1024`)
+> Full industrial system design, P99 ≤ 80 ms serving latency budget, 10M+ SKU Trie scaling & GRPO reward-hacking playbook: **[Architecture Blueprint RFC (English)](docs/architecture/generative-rec-agent.md)** | **[架构蓝图 RFC (简体中文)](docs/architecture/generative-rec-agent.zh-CN.md)**
+
+Inspired by 2025–2026 unified generative recommenders (OneRec-V2 / OneRec-Think / SIDReasoner / Evo-Rec), `antares_lab.rec_agent` replaces fragmented multi-stage retrieve-and-rank funnels with a four-stage end-to-end agentic pipeline:
+
+1. **Multi-Level RQ-VAE Semantic ID Tokenizer (`rq_vae.py`)**: Compresses dense item embeddings into hierarchical discrete Semantic IDs `(c0, c1, c2, d)` using K-Means++ initialization, EMA codebook updates, **Dead-Code Revival** (100% codebook utilization across all 3 levels), and deterministic collision disambiguation.
+2. **Dynamic Bitmask Prefix-Trie Decoding (`trie.py`)**: Enforces 100% valid catalog generation (`Valid-SID = 1.000`) while dynamically pruning out-of-stock, over-budget, already-seen, and explicitly disliked items inside autoregressive beam search and GRPO group rollouts.
+3. **Verifiable Multi-Objective GRPO Post-Training (`trainer.py` + `rewards.py`)**: Directly invokes **`antares_lab.decision.GRPOOptimizer`** over constrained group rollouts (`G=8`, DAPO Clip-Higher `0.20/0.28`, Schulman-$k_3$ KL) to align the causal Transformer policy (`GenerativeRecTransformer`) on relevance, semantic cluster proximity, constraint compliance, cold-start discovery, and diversity.
+4. **Stateful Agentic Serving & Reflection (`agent.py`)**: Combines `UserPreferenceMemory`, structured `<THINK>` `IntentPlanner`, inspectable catalog tools (`filter_eligible_catalog`, `cold_start_semantic_bridge`, `audit_recommendations`), and a bounded single-pass self-reflection guard (`max_reflections=1`).
+
+<p align="center">
+  <img src="docs/rec_agent_ablation.png" alt="GRPO Post-Training Curve and 5-System End-to-End Generative Recommendation Ablation" width="100%" />
+</p>
+
+### Verified 5-System Ablation Results (`benchmarks/results/rec_agent_local.json`)
+
+Reproduce in ~30 seconds with `antares-lab bench-rec --config configs/rec_agent_local.yaml` (PyTorch `2.15.0`, `MPS Backend`, 512 catalog items, 96 cold-start holdouts, 1,800 train / 160 val / 220 test sessions, `seed=42`):
+
+| System | NDCG@10 ↑ | Recall@10 ↑ | Valid-SID ↑ | Hard Compliance ↑ | Cold-Start R@10 ↑ | Diversity ↑ | Latency (ms) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `Popularity + Co-Vis` | 0.3502 | 0.2500 | 1.0000 | 0.5968 | 0.0000 | 0.4969 | 0.15 |
+| `SFT (Unconstrained)` | 0.2721 | 0.2117 | 0.9259 | 0.4909 | 0.0023 | 0.1901 | 7.78 |
+| `SFT + Prefix-Trie` | 0.2835 | 0.2212 | 1.0000 | 0.5155 | 0.0064 | 0.2004 | 12.14 |
+| `SFT + Trie + GRPO` | 0.3704 | 0.2674 | 1.0000 | 0.7027 | 0.0962 | 0.2148 | 8.32 |
+| **`Rec-Agent (Full)`** | **0.4963** | **0.3068** | **1.0000** | **1.0000** | **0.8095** | **0.4736** | **22.46** |
+
+> **Key Takeaways**: (1) Unconstrained SID SFT hallucinates invalid catalog IDs (`7.4%` invalid); Prefix-Trie eliminates hallucination (`100%` valid). (2) Pure **GRPO** policy alignment (`SFT + Trie + GRPO`) raises test `NDCG@10` by **+30.7%** (`0.2835 → 0.3704`), overtakes Popularity/Co-Vis, and boosts cold-start recall **15×** solely in policy weights. (3) The full **Rec-Agent** achieves **0.4963 NDCG@10**, **100.0% hard constraint compliance (0 violations across 2,200 slots)**, and **81.0% cold-start recall** at **20.24 ms median / 31.12 ms P95** end-to-end latency. Plug-in `MovieLensAdapter` and `AmazonReviewsAdapter` + `configs/rec_agent_cuda.yaml` are included for real-dataset GPU runs.
+
+---
+
+## 2. Sink-Aware Asymmetric KV-Cache Quantization & `DivMerge` Co-Design (`antares_lab.generative.kv_quant`) — v0.2
+
+LLM/VLM Key caches exhibit persistent **channel-level outliers** while Value caches exhibit **token-level outliers**, and the initial attention-sink tokens absorb >40% of softmax attention mass. `AsymmetricKVQuantizer` implements **real `uint8` bit-packed 2/4/8-bit quantization** (per-channel grouped Keys + per-token grouped Values) with exact FP16 preservation on attention-sink and recent-window tokens — and composes directly with `DivMerge`'s `log(token_weights)` proportional attention.
+
+<p align="center">
+  <img src="docs/kv_quant_codesign.png" alt="Long-Context KV-Cache Quantization Ablation and Joint DivMerge x Sink-KIVI Co-Design Frontier" width="100%" />
+</p>
+
+### Suite A · Long-Context KV Quantization (`S = 2048`, 16-Layer GQA, `G = 32`, `benchmarks/results/kv_quant_local.json`)
+
+| Method | Eff. Bits | KV Cache (MiB) | Compression | Attn Cos Sim ↑ | Rel L2 Err ↓ | Attn KL Div ↓ | Dequant+Attn (ms) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `fp16_baseline` | 16.00 | 32.00 | 1.00× | 1.00000 | 0.00000 | 0.00000 | 1.196 |
+| `naive_token_int4` | 5.00 | 10.00 | 3.20× | 0.76735 | 0.87386 | 0.74069 | 1.021 |
+| `naive_token_int2` | 3.00 | 6.00 | 5.33× | 0.50634 | 2.03426 | 7.12453 | 0.946 |
+| `kivi_int4` | 5.00 | 10.00 | 3.20× | 0.99749 | 0.06789 | 0.00145 | 0.966 |
+| `kivi_int2` | 3.00 | 6.00 | 5.33× | 0.93617 | 0.38650 | 0.04834 | 0.961 |
+| **`sink_kivi_int4`** | **5.19** | **10.39** | **3.08×** | **0.99970** | **0.01863** | **0.00031** | **0.970** |
+| **`sink_kivi_int2`** | **3.23** | **6.46** | **4.95×** | **0.99177** | **0.10081** | **0.00797** | **0.991** |
+
+### Suite B · Joint `DivMerge × Sink-KIVI` Co-Design Frontier (`N = 1024 + 4 Sinks`, 16-Layer GQA, `G = 64`)
+
+| Co-Design Configuration | KV Tokens | Eff. Bits | KV Cache (MiB) | Total KV Comp. | Query Attn Cos ↑ | Rel L2 Err ↓ | Prefill Speedup |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Baseline (100% Tokens · FP16) | 1028 | 16.00 | 16.06 (-0.0%) | 1.00× | 1.00000 | 0.00000 | 1.00× |
+| DivMerge 50% · FP16 | 516 | 16.00 | 8.06 (-49.8%) | 1.99× | 0.99981 | 0.03952 | 1.79× |
+| Sink-KIVI 4-bit (100% Tokens) | 1028 | 4.64 | 4.65 (-71.0%) | 3.45× | 0.99995 | 0.00816 | 1.00× |
+| DivMerge 50% × Sink-KIVI 4-bit | 516 | 4.77 | 2.40 (-85.0%) | 6.68× | 0.99965 | 0.04468 | 1.79× |
+| **DivMerge 25% × Sink-KIVI 4-bit (Sweet Spot)** | **260** | **5.04** | **1.28 (-92.0%)** | **12.56×** | **0.99906** | **0.06466** | **3.04×** |
+| DivMerge 50% × Sink-KIVI 2-bit | 516 | 2.82 | 1.42 (-91.2%) | 11.31× | 0.97951 | 0.15375 | 1.79× |
+| **DivMerge 25% × Sink-KIVI 2-bit (Extreme)** | **260** | **3.13** | **0.79 (-95.1%)** | **20.21×** | **0.98036** | **0.15645** | **3.04×** |
+
+> **Co-Design Insight**: **`DivMerge 25% × Sink-KIVI 4-bit`** (`12.56×` KV compression, `3.04×` prefill speedup, `0.9991` attention cosine) **strictly Pareto-dominates** `DivMerge 50% × Sink-KIVI 2-bit` (`11.31×`, `1.79×`, `0.9795`) across memory, latency, and fidelity simultaneously — aggressive token merging paired with 4-bit KV quantization beats moderate pruning with 2-bit quantization.
+
+---
+
+## 3. Training-Free VLM Vision Token Pruning & `DivMerge` (`antares_lab.generative.vision_token_pruning`) — v0.1
+
+`DivMergePruner` runs a vectorized two-stage training-free compression pass over any visual feature sequence $X \in \mathbb{R}^{B \times N \times D}$:
+1. **Batched Saliency × Cosine-Diversity (MMR) Anchor Selection** combining normalized saliency, cosine novelty, and cluster density.
+2. **Weighted Cosine Residual Token Merging** folding pruned tokens above gate $\tau$ into nearest anchors with normalized mass $m_a$ for proportional attention.
 
 <p align="center">
   <img src="docs/pareto_frontier.png" alt="Pareto Frontier: Speedup vs Representation Fidelity on PyTorch MPS" width="100%" />
 </p>
 
-### 2. 2D Spatial Patch Retention & Residual Merge Map (`24×24 = 576 → 288 Tokens, 50% Budget`)
-
 <p align="center">
   <img src="docs/token_retention_map.png" alt="2D Spatial Patch Retention and Residual Merge Heatmap" width="100%" />
 </p>
 
-### 3. Exact Measured Benchmark Results
+### Measured Prefill & Fidelity Summary (`N = 1024`, 16-Layer GQA, `benchmarks/results/vision_pruning_local.json`)
 
-All numbers below are **100% real, synchronized measurements** saved in [`benchmarks/results/vision_pruning_local.json`](benchmarks/results/vision_pruning_local.json) — reproduced with a single command:
-
-```bash
-antares-lab bench --config configs/local_mps.yaml
-```
-
-- **Backend**: PyTorch `mps` (`float16`), Python `3.12.16`, PyTorch `2.15.0`
-- **Workload**: 16-Layer Transformer Prefill Stack (`D = 1024`, `H = 16`, GQA `H_kv = 4`, SwiGLU `mlp_ratio = 4.0`, `B = 1`), `warmup = 6`, `timed = 20`, `seed = 42`
-
-#### High-Resolution Visual Sequence: `N = 1024` (`32×32` patches, Baseline Prefill = `53.25 ms`, KV Cache = `16.00 MiB`)
-
-| Strategy | Keep | Kept Tokens | KV Cache (MiB) | Prune (ms) | Prefill (ms) | E2E Median / P95 (ms) | Prefill Speedup | E2E Speedup | Pooled Cos ↑ | Query Attn Cos ↑ | Query Rel L2 ↓ | FG Recall ↑ |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| *Baseline (Uncompressed)* | 100% | 1024 | 16.00 (-0%) | 0.00 | 53.25 | 53.25 / 53.45 | 1.00× | 1.00× | 1.0000 | 1.0000 | 0.0000 | 100.0% |
-| `uniform_stride` | 75% | 768 | 12.00 (-25%) | 0.78 | 39.06 | 40.08 / 40.94 | 1.36× | 1.33× | 0.9993 | 0.9942 | 0.0733 | 69.8% |
-| `norm_saliency` | 75% | 768 | 12.00 (-25%) | 0.77 | 39.25 | 39.73 / 39.92 | 1.36× | 1.34× | 0.9879 | 0.9997 | 0.0410 | 100.0% |
-| `attention_saliency` | 75% | 768 | 12.00 (-25%) | 0.75 | 39.16 | 39.66 / 40.05 | 1.36× | 1.34× | 0.9863 | 0.9997 | 0.0281 | 100.0% |
-| **`div_merge`** | **75%** | **768** | **12.00 (-25%)** | **3.47** | **40.55** | **44.13 / 45.74** | **1.31×** | **1.21×** | **1.0000** | **1.0000** | **0.0384** | **100.0%** |
-| `uniform_stride` | 50% | 512 | 8.00 (-50%) | 0.61 | 26.04 | 26.57 / 26.91 | 2.05× | 2.00× | 0.9992 | 0.9863 | 0.1218 | 49.7% |
-| `norm_saliency` | 50% | 512 | 8.00 (-50%) | 0.66 | 26.07 | 26.55 / 26.60 | 2.04× | 2.01× | 0.8768 | 0.9988 | 0.0979 | 100.0% |
-| `attention_saliency` | 50% | 512 | 8.00 (-50%) | 0.53 | 26.05 | 26.41 / 26.57 | 2.04× | 2.02× | 0.8262 | 0.9975 | 0.0759 | 100.0% |
-| **`div_merge`** | **50%** | **512** | **8.00 (-50%)** | **3.62** | **26.41** | **29.95 / 30.29** | **2.02×** | **1.78×** | **1.0000** | **0.9998** | **0.0743** | **100.0%** |
-| `uniform_stride` | 25% | 256 | 4.00 (-75%) | 0.40 | 13.62 | 13.87 / 13.91 | 3.91× | 3.84× | 0.9978 | 0.9707 | 0.2080 | 24.0% |
-| `norm_saliency` | 25% | 256 | 4.00 (-75%) | 0.43 | 13.62 | 13.90 / 13.99 | 3.91× | 3.83× | 0.6654 | 0.8970 | 0.3417 | 63.8% |
-| `attention_saliency` | 25% | 256 | 4.00 (-75%) | 0.37 | 13.64 | 14.06 / 16.13 | 3.90× | 3.79× | 0.3386 | 0.7495 | 0.3806 | 76.6% |
-| **`div_merge`** | **25%** | **256** | **4.00 (-75%)** | **3.70** | **13.97** | **17.72 / 17.85** | **3.81×** | **3.01×** | **0.9998** | **0.9972** | **0.1239** | **67.4%** |
-
-#### Standard ViT-L/14 Visual Sequence: `N = 576` (`24×24` patches, Baseline Prefill = `34.36 ms`, KV Cache = `9.00 MiB`)
-
-| Strategy | Keep | Kept Tokens | KV Cache (MiB) | Prune (ms) | Prefill (ms) | E2E Median / P95 (ms) | Prefill Speedup | E2E Speedup | Pooled Cos ↑ | Query Attn Cos ↑ | Query Rel L2 ↓ | FG Recall ↑ |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| *Baseline (Uncompressed)* | 100% | 576 | 9.00 (-0%) | 0.00 | 34.36 | 34.36 / 34.56 | 1.00× | 1.00× | 1.0000 | 1.0000 | 0.0000 | 100.0% |
-| `uniform_stride` | 50% | 288 | 4.50 (-50%) | 0.42 | 21.82 | 22.04 / 22.16 | 1.57× | 1.56× | 0.9972 | 0.9780 | 0.1630 | 47.5% |
-| `norm_saliency` | 50% | 288 | 4.50 (-50%) | 0.42 | 21.85 | 22.11 / 22.28 | 1.57× | 1.55× | 0.8435 | 0.9991 | 0.0958 | 100.0% |
-| `attention_saliency` | 50% | 288 | 4.50 (-50%) | 0.40 | 21.81 | 22.10 / 22.23 | 1.58× | 1.55× | 0.7692 | 0.9932 | 0.1262 | 100.0% |
-| **`div_merge`** | **50%** | **288** | **4.50 (-50%)** | **2.11** | **22.41** | **24.33 / 24.61** | **1.53×** | **1.41×** | **1.0000** | **0.9997** | **0.0862** | **100.0%** |
-| `uniform_stride` | 25% | 144 | 2.25 (-75%) | 0.32 | 12.60 | 12.78 / 12.80 | 2.73× | 2.69× | 0.9984 | 0.9564 | 0.2658 | 24.0% |
-| `norm_saliency` | 25% | 144 | 2.25 (-75%) | 0.33 | 12.62 | 12.80 / 12.84 | 2.72× | 2.68× | 0.6508 | 0.8131 | 0.4762 | 59.3% |
-| `attention_saliency` | 25% | 144 | 2.25 (-75%) | 0.30 | 12.61 | 12.75 / 12.79 | 2.72× | 2.69× | 0.3651 | 0.7194 | 0.4418 | 70.6% |
-| **`div_merge`** | **25%** | **144** | **2.25 (-75%)** | **2.21** | **12.83** | **15.12 / 15.53** | **2.68×** | **2.27×** | **0.9990** | **0.9922** | **0.1562** | **64.2%** |
-
-> **Honest Systems Takeaway**: On a compact 16-layer `D=1024` stack, `DivMerge`'s 8-round batched MMR + cosine residual merge costs `2.1–3.7 ms` vs `0.3–0.8 ms` for simple top-$k$/stride baselines—yielding **3.01× E2E speedup** (and **3.81× pure prefill speedup**, **-75% KV cache**) while cutting query reconstruction error by **3.1×** vs `AttentionSaliency` (`0.124` vs `0.381`) and boosting foreground detail recall by **2.8×** vs `UniformStride` (`67.4%` vs `24.0%`). On production 28–36 layer 7B+ VLM decoders (`configs/cuda_a100_7b.yaml`), that fixed ~2–3 ms pruning cost becomes a sub-2% fraction of prefill latency.
+| Strategy | Keep | KV Cache (MiB) | E2E Median / P95 (ms) | Prefill Speedup | E2E Speedup | Pooled Cos ↑ | Query Attn Cos ↑ | Query Rel L2 ↓ | FG Recall ↑ |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| *Baseline (Uncompressed)* | 100% | 16.00 (-0%) | 53.25 / 53.45 | 1.00× | 1.00× | 1.0000 | 1.0000 | 0.0000 | 100.0% |
+| `uniform_stride` | 50% | 8.00 (-50%) | 26.57 / 26.91 | 2.05× | 2.00× | 0.9992 | 0.9863 | 0.1218 | 49.7% |
+| `attention_saliency` | 50% | 8.00 (-50%) | 26.41 / 26.57 | 2.04× | 2.02× | 0.8262 | 0.9975 | 0.0759 | 100.0% |
+| **`div_merge`** | **50%** | **8.00 (-50%)** | **29.95 / 30.29** | **2.02×** | **1.78×** | **1.0000** | **0.9998** | **0.0743** | **100.0%** |
+| `uniform_stride` | 25% | 4.00 (-75%) | 13.87 / 13.91 | 3.91× | 3.84× | 0.9978 | 0.9707 | 0.2080 | 24.0% |
+| `norm_saliency` | 25% | 4.00 (-75%) | 13.90 / 13.99 | 3.91× | 3.83× | 0.6654 | 0.8970 | 0.3417 | 63.8% |
+| `attention_saliency` | 25% | 4.00 (-75%) | 14.06 / 16.13 | 3.90× | 3.79× | 0.3386 | 0.7495 | 0.3806 | 76.6% |
+| **`div_merge`** | **25%** | **4.00 (-75%)** | **17.72 / 17.85** | **3.81×** | **3.01×** | **0.9998** | **0.9972** | **0.1239** | **67.4%** |
 
 ---
 
@@ -125,63 +139,64 @@ source .venv/bin/activate
 uv pip install -e ".[dev]"
 ```
 
-Verify your resolved hardware (`CUDA → MPS → CPU`) and reproduce the benchmark:
+### Reproduce All Three Benchmarks via CLI
 
 ```bash
-# Inspect resolved accelerator & PyTorch build
+# Inspect resolved accelerator (CUDA -> MPS -> CPU)
 antares-lab info
 
-# Run the local MPS/CPU benchmark & regenerate JSON + PNG charts
+# 1. VLM Vision Token Pruning & DivMerge Pareto + 2D Map
 antares-lab bench --config configs/local_mps.yaml
 
-# Run 7B-scale CUDA ablations on an A100/H100 node
+# 2. Sink-Aware KV-Cache Quantization & DivMerge x Sink-KIVI Co-Design
+antares-lab bench-kv --config configs/kv_quant_local.yaml
+
+# 3. End-to-End Generative Recommendation Agent (RQ-VAE -> SFT -> GRPO -> Agent)
+antares-lab bench-rec --config configs/rec_agent_local.yaml
+
+# Scale to CUDA A100/H100 clusters
 antares-lab bench --config configs/cuda_a100_7b.yaml
+antares-lab bench-rec --config configs/rec_agent_cuda.yaml
 ```
 
-### Drop-in PyTorch & HuggingFace VLM Usage
+### Composable PyTorch API Snippets
 
 ```python
 import torch
 from antares_lab import (
     DivMergePruner,
     HuggingFaceVisionPrunerHook,
+    QuantizedKVCache,
     TokenBudget,
+    build_kv_quantizer,
 )
 
-# 1. Direct tensor API (works on CUDA, MPS, or CPU)
-vision_tokens = torch.randn(1, 576, 1024)  # (B, N, D)
+# 1. Vision Token Pruning + Drop-in HuggingFace Hook
 pruner = DivMergePruner(saliency_weight=0.55, merge_threshold=0.35)
-out = pruner.prune(vision_tokens, TokenBudget(keep_ratio=0.50))
-# out.tokens: (1, 288, 1024), out.token_weights: (1, 288), out.kept_indices: (1, 288)
-
-# 2. Zero-fork HuggingFace hook (SigLIP / CLIP / Qwen2.5-VL / SmolVLM vision tower or projector)
 hook = HuggingFaceVisionPrunerHook(
-    pruner=pruner,
-    budget=TokenBudget(keep_ratio=0.50),
-    preserve_prefix_tokens=1,  # Preserve leading [CLS] token if present
+    pruner=pruner, budget=TokenBudget(keep_ratio=0.50), preserve_prefix_tokens=1
 )
 with hook.attach(model.vision_tower):
-    outputs = model.vision_tower(pixel_values)
-    # hook.last_output.token_weights exposes merged anchor mass for proportional attention
+    visual_out = model.vision_tower(pixel_values)
+
+# 2. Sink-Aware 4-bit Asymmetric KV-Cache Quantization (bit-packed uint8 storage)
+cache = QuantizedKVCache(build_kv_quantizer("sink_kivi_int4"))
+cache.prefill(k_prefill, v_prefill)  # Preserves attention sinks + recent window in FP16
+cache.append(k_step, v_step)  # Flushes full groups into packed uint8 storage
 ```
 
-### Track 2 Foundation: GRPO Policy Optimization Core (`antares_lab.decision`)
-
 ```python
-import torch
-from antares_lab.decision import GRPOConfig, GRPOOptimizer, TrajectoryBatch
+from antares_lab.rec_agent import (
+    AmazonReviewsAdapter,
+    GenerativeRecAgent,
+    MovieLensAdapter,
+    StructuredRecBenchmark,
+)
 
-grpo = GRPOOptimizer(
-    GRPOConfig(clip_eps_low=0.2, clip_eps_high=0.28, kl_coef=0.04, normalize_std=True)
-)
-batch = TrajectoryBatch(
-    rewards=torch.tensor([[0.0, 0.25, 0.75, 1.0]]),  # (B, G) group verifier rewards
-    old_log_probs=old_lp,  # (B, G, T) rollout behavior log-probs
-    new_log_probs=new_lp,  # (B, G, T) trainable policy log-probs
-    ref_log_probs=ref_lp,  # (B, G, T) reference policy for k3 KL
-    response_mask=response_mask,  # (B, G, T) excludes prompt/padding
-)
-loss, metrics = grpo.compute_loss(batch)
+# Run offline deterministic benchmark or plug in local MovieLens / Amazon Reviews files:
+split = StructuredRecBenchmark().build()
+# split = MovieLensAdapter("/path/to/ml-1m").load()
+# split = AmazonReviewsAdapter("/path/to/reviews.jsonl", "/path/to/meta.jsonl").load()
 ```
 
 ---
@@ -191,36 +206,47 @@ loss, metrics = grpo.compute_loss(batch)
 ```text
 antares-lab/
 ├── configs/
-│   ├── local_mps.yaml              # Out-of-the-box local MPS/CPU benchmark config
-│   └── cuda_a100_7b.yaml           # 28-layer 7B+ VLM CUDA single/multi-GPU ablation config
+│   ├── local_mps.yaml              # Vision token pruning local MPS/CPU benchmark
+│   ├── cuda_a100_7b.yaml           # 7B+ VLM CUDA ablation config
+│   ├── kv_quant_local.yaml         # Sink-KIVI & DivMerge co-design benchmark
+│   ├── rec_agent_local.yaml        # Local 3-stage RQ-VAE + SFT + GRPO Rec-Agent
+│   └── rec_agent_cuda.yaml         # Large-scale CUDA Rec-Agent training config
 ├── benchmarks/
-│   ├── bench_vision_pruning.py     # Runnable benchmark & figure generation script
-│   └── results/
-│       └── vision_pruning_local.json
+│   ├── bench_vision_pruning.py
+│   ├── bench_kv_quant.py
+│   ├── bench_rec_agent.py
+│   └── results/                    # Real verified JSON outputs for all 3 suites
 ├── docs/
-│   ├── pareto_frontier.png         # Real measured Pareto frontier & 75%-pruning breakdown
-│   └── token_retention_map.png     # 24x24 2D spatial patch retention & residual merge map
+│   ├── pareto_frontier.png         # DivMerge speedup-fidelity Pareto chart
+│   ├── token_retention_map.png     # 24x24 spatial patch retention & merge map
+│   ├── kv_quant_codesign.png       # Sink-KIVI ablation & 20.2x co-design frontier
+│   ├── rec_agent_ablation.png      # GRPO learning curve & 5-system Rec-Agent ablation
+│   └── architecture/
+│       ├── generative-rec-agent.md       # Industrial Architecture Blueprint RFC (EN)
+│       └── generative-rec-agent.zh-CN.md # 端到端生成式推荐智能体架构蓝图 RFC (ZH)
 ├── src/antares_lab/
-│   ├── cli.py                      # `antares-lab info` & `antares-lab bench`
-│   ├── core/                       # Device resolver, seeding, synced profiler, JSON/MD reporter
+│   ├── cli.py                      # `info`, `bench`, `bench-kv`, `bench-rec`
+│   ├── core/                       # Device resolver, seeding, synced profiler, reporters
+│   ├── decision/                   # TrajectoryBatch, PolicyOptimizer, GRPOOptimizer + k3 KL
 │   ├── generative/
-│   │   └── vision_token_pruning/   # 4 pruners, DivMerge, HF hook, VLM prefill workload
-│   └── decision/                   # TrajectoryBatch, PolicyOptimizer protocol, GRPO + k3 KL core
-└── tests/                          # Unit, MPS/CPU parity, GRPO stability & CLI smoke tests
+│   │   ├── vision_token_pruning/   # 4 pruners, DivMerge, HF hook, prefill stack
+│   │   └── kv_quant/               # Real bit-packed Sink-KIVI quantizer & GQA cache
+│   └── rec_agent/                  # RQ-VAE, dynamic Prefix-Trie, Transformer, GRPO trainer, Agent, adapters
+└── tests/                          # 100+ unit, MPS/CPU parity, bit-pack, GRPO & CLI smoke tests
 ```
 
 ---
 
-## Dual-Track Research Roadmap
+## Research Roadmap
 
 - **Track 1 — Generative Efficiency (`antares_lab.generative`)**
-  - [x] **v0.1**: Unified `BaseVisionTokenPruner` interface, 4 vectorized strategies (`UniformStride`, `NormSaliency`, `AttentionSaliency`, flagship `DivMerge`), drop-in `HuggingFaceVisionPrunerHook`, local MPS/CPU & CUDA configs.
-  - [ ] **v0.2**: Dynamic multi-tile Qwen2.5-VL / InternVL resolution-aware token budgeting + VLM evaluation harness (TextVQA / DocVQA / ChartQA accuracy vs. TTFT Pareto).
-  - [ ] **v0.3**: Layer-progressive prefill pruning schedules & KV-cache mixed-precision quantization co-design.
-- **Track 2 — Decision & RL Post-Training (`antares_lab.decision`)**
-  - [x] **v0.1**: `TrajectoryBatch`, `PolicyOptimizer` protocol, critic-free group-relative advantage normalization (with zero-std degeneracy protection & Dr. GRPO std-free toggle), Schulman-$k_3$ KL estimator, asymmetric DAPO-ready clipped surrogate objective.
-  - [ ] **v0.2**: Verifiable-reward rollout trainer (math/code/visual-reasoning verifiers) + dynamic group-size & token-level entropy regularization.
-  - [ ] **v0.3**: Multimodal RLVR coupling Track 1 pruned visual contexts with Track 2 GRPO rollouts for memory-efficient VLM post-training.
+  - [x] **v0.1**: `DivMerge` training-free VLM vision token pruning & residual merging + `HuggingFaceVisionPrunerHook`.
+  - [x] **v0.2**: `Sink-KIVI` real bit-packed 2/4/8-bit asymmetric KV-cache quantization + `DivMerge × Sink-KIVI` co-design frontier.
+  - [ ] **v0.3**: Native Sparse Attention (NSA-style compressed/selected/sliding branches) for ultra-long user behavior & multimodal contexts + TextVQA/DocVQA end-to-end eval harness.
+- **Track 2 & Track 3 — Decision RL & Generative Recommendation Agent (`antares_lab.decision`, `antares_lab.rec_agent`)**
+  - [x] **v0.1**: Critic-free `GRPOOptimizer` (group-relative advantages, Dr. GRPO, Schulman-$k_3$ KL, DAPO Clip-Higher).
+  - [x] **v0.2**: End-to-End Generative Recommendation Agent (`RQVAE` + Dynamic `SemanticIDTrie` + `GenerativeRecTransformer` + direct `GRPOOptimizer` post-training + `UserPreferenceMemory`/Tools/Reflection + bilingual Architecture RFC + MovieLens/Amazon adapters).
+  - [ ] **v0.3**: End-to-end joint tokenizer–policy co-training (ETEGRec-style) + Sink-KIVI quantized KV serving for 10K+ long-horizon user interaction histories.
 
 ---
 
@@ -229,7 +255,7 @@ antares-lab/
 ```bash
 ruff check .
 ruff format --check .
-pytest -v
+pytest -v -W error
 ```
 
 Licensed under the [MIT License](LICENSE).
