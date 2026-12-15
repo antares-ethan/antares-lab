@@ -232,7 +232,7 @@ class DivMergePruner(BaseVisionTokenPruner):
          or intrinsic norm + global distinctiveness otherwise) against maximum cosine
          similarity to already selected anchors and local cluster redundancy density.
          Uses configurable batched MMR rounds (``diversity_block_size``) so anchor
-         selection remains fast on both Apple Silicon MPS and CUDA.
+         selection remains fast across MPS and CUDA accelerators.
       2. **Weighted Cosine Residual Token Merging**:
          Computes exact cosine similarity between pruned tokens and kept anchors,
          gating merges at ``merge_threshold``. Redundant pruned tokens above threshold

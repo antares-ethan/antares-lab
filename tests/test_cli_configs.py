@@ -14,7 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_shipped_yaml_configs_are_valid() -> None:
-    for rel in ("configs/apple_silicon_mps.yaml", "configs/cuda_a100_7b.yaml"):
+    for rel in ("configs/local_mps.yaml", "configs/cuda_a100_7b.yaml"):
         cfg = load_yaml_config(REPO_ROOT / rel)
         assert "suite_name" in cfg
         assert "hardware" in cfg

@@ -42,7 +42,7 @@ class DeviceInfo:
 
 
 def is_mps_available() -> bool:
-    """Return True when PyTorch Apple Silicon MPS backend is built and usable."""
+    """Return True when the PyTorch MPS backend is built and usable."""
     mps = getattr(torch.backends, "mps", None)
     return bool(mps is not None and mps.is_built() and mps.is_available())
 
@@ -147,20 +147,16 @@ def _detect_ram_gb() -> float | None:
 
 def collect_device_info(device: torch.device) -> DeviceInfo:
     """Collect reproducible host and accelerator metadata for benchmark reports."""
-    cpu_brand = _read_macos_sysctl("machdep.cpu.brand_string") or platform.processor() or "unknown"
-    os_name = f"{platform.system()} {platform.release()} ({platform.machine()})"
-    if platform.system() == "Darwin":
-        mac_ver = platform.mac_ver()[0]
-        if mac_ver:
-            os_name = f"macOS {mac_ver} ({platform.machine()})"
+    arch = platform.machine() or "unknown"
+    os_name = f"{platform.system()} ({arch})"
 
     if device.type == "cuda" and torch.cuda.is_available():
         idx = device.index if device.index is not None else torch.cuda.current_device()
         device_name = torch.cuda.get_device_name(idx)
     elif device.type == "mps":
-        device_name = f"{cpu_brand} (Apple Silicon MPS)"
+        device_name = "MPS Backend"
     else:
-        device_name = f"{cpu_brand} (CPU)"
+        device_name = f"CPU ({arch})"
 
     return DeviceInfo(
         device=device,
@@ -169,7 +165,7 @@ def collect_device_info(device: torch.device) -> DeviceInfo:
         torch_version=torch.__version__,
         python_version=platform.python_version(),
         os_name=os_name,
-        cpu_brand=cpu_brand,
+        cpu_brand=arch,
         ram_gb=_detect_ram_gb(),
         mps_available=is_mps_available(),
         cuda_available=torch.cuda.is_available(),

@@ -27,7 +27,7 @@
 | **轨道 1 · 生成优化** | `antares_lab.generative.vision_token_pruning` | **旗舰模块 v0.1** | 免训练多模态视觉 Token 剪枝与旗舰 **DivMerge**（显著性 × 余弦多样性锚点选择 + 加权余弦残差合并）+ 零侵入 HuggingFace VLM Hook |
 | **轨道 2 · 决策与 RL** | `antares_lab.decision` | **基础核心 v0.1** | 强类型 `TrajectoryBatch` / `PolicyOptimizer` 协议，以及经过严格单测验证的 **GRPO** 组内相对优势与 Schulman-$k_3$ KL 正则裁剪策略损失核心 |
 
-全套代码在 **Apple Silicon（MPS / 16 GB 统一内存）** 上开箱即用，同时内置 **NVIDIA A100/H100 7B+ VLM** 声明式 YAML 实验配置，无缝迁移至 GPU 集群。
+全套代码在**本地 PyTorch 后端（`MPS` / `CPU`）**开箱即用，同时内置 **NVIDIA A100/H100 7B+ VLM** 声明式 YAML 实验配置，无缝迁移至 GPU 集群。
 
 ---
 
@@ -57,7 +57,7 @@
 ### 1. 加速比–表征保真度 Pareto 前沿（`N = 1024`）
 
 <p align="center">
-  <img src="docs/pareto_frontier.png" alt="Apple Silicon MPS 实测加速比与表征保真度 Pareto 前沿图" width="100%" />
+  <img src="docs/pareto_frontier.png" alt="PyTorch MPS 实测加速比与表征保真度 Pareto 前沿图" width="100%" />
 </p>
 
 ### 2. 2D 空间 Patch 保留与残差合并热力图（`24×24 = 576 → 288 Tokens，50% 预算`）
@@ -66,16 +66,15 @@
   <img src="docs/token_retention_map.png" alt="24x24 空间 Patch 保留与残差合并对比热力图" width="100%" />
 </p>
 
-### 3. Apple Silicon 真实同步实测结果
+### 3. 真实同步基准实测结果
 
-以下表格数值与 [`benchmarks/results/vision_pruning_apple_silicon.json`](benchmarks/results/vision_pruning_apple_silicon.json) **100% 逐项一致**，可通过以下命令一键复现：
+以下表格数值与 [`benchmarks/results/vision_pruning_local.json`](benchmarks/results/vision_pruning_local.json) **100% 逐项一致**，可通过以下命令一键复现：
 
 ```bash
-antares-lab bench --config configs/apple_silicon_mps.yaml
+antares-lab bench --config configs/local_mps.yaml
 ```
 
-- **实测硬件**：Apple M5（16.0 GB 统一内存），PyTorch `mps` 后端，macOS 26.4 (`arm64`)
-- **软件环境**：Python `3.12.16`，PyTorch `2.15.0`，`float16`
+- **实测后端**：PyTorch `mps` 后端（`float16`），Python `3.12.16`，PyTorch `2.15.0`
 - **工作负载**：16 层 Transformer Prefill 栈（`D = 1024`，`H = 16`，GQA `H_kv = 4`，SwiGLU `mlp_ratio = 4.0`，`B = 1`），`warmup = 6`，`timed = 20`，`seed = 42`
 
 #### 高分辨率序列：`N = 1024`（`32×32` Patch，基线 Prefill = `53.25 ms`，KV Cache = `16.00 MiB`）
@@ -130,8 +129,8 @@ uv pip install -e ".[dev]"
 # 查看自动识别的加速设备与 PyTorch 信息
 antares-lab info
 
-# 在 Apple Silicon MPS 上运行完整基准并重新生成 JSON 与高清图表
-antares-lab bench --config configs/apple_silicon_mps.yaml
+# 运行本地 MPS/CPU 完整基准并重新生成 JSON 与高清图表
+antares-lab bench --config configs/local_mps.yaml
 
 # 在 NVIDIA A100/H100 节点上运行 7B 规模消融配置
 antares-lab bench --config configs/cuda_a100_7b.yaml
@@ -182,7 +181,7 @@ loss, metrics = grpo.compute_loss(batch)
 ## 双轨演进路线图
 
 - **轨道 1 — 生成模型优化（`antares_lab.generative`）**
-  - [x] **v0.1**：统一 `BaseVisionTokenPruner` 接口、4 种向量化策略（`UniformStride`、`NormSaliency`、`AttentionSaliency`、旗舰 `DivMerge`）、`HuggingFaceVisionPrunerHook`、Apple Silicon MPS 与 CUDA 配置。
+  - [x] **v0.1**：统一 `BaseVisionTokenPruner` 接口、4 种向量化策略（`UniformStride`、`NormSaliency`、`AttentionSaliency`、旗舰 `DivMerge`）、`HuggingFaceVisionPrunerHook`、本地 MPS/CPU 与 CUDA 配置。
   - [ ] **v0.2**：面向 Qwen2.5-VL / InternVL 动态多图切片的自适应预算分配，以及 TextVQA / DocVQA / ChartQA 端到端精度–TTFT 评测。
   - [ ] **v0.3**：分层渐进式 Prefill 剪枝调度与 KV-Cache 混合精度量化联合优化。
 - **轨道 2 — 决策与 RL 后训练（`antares_lab.decision`）**

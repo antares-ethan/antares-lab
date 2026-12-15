@@ -207,10 +207,10 @@ def test_div_merge_outperforms_pure_pruning_on_structured_scene() -> None:
     assert dm_fid.foreground_recall > uni_fid.foreground_recall + 0.25
 
 
-@pytest.mark.skipif(not is_mps_available(), reason="Apple Silicon MPS backend not available")
+@pytest.mark.skipif(not is_mps_available(), reason="PyTorch MPS backend not available")
 @pytest.mark.parametrize("name", ALL_PRUNER_NAMES)
 def test_mps_cpu_parity(name: str) -> None:
-    """Verify numerical parity and finite outputs between Apple Silicon MPS and CPU."""
+    """Verify numerical parity and finite outputs between PyTorch MPS and CPU."""
     scene_cpu = generate_structured_visual_scene(
         batch_size=1,
         grid_size=16,

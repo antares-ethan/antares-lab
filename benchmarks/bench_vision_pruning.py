@@ -1,7 +1,7 @@
 """Reproducible Vision Token Pruning benchmark CLI script.
 
 Usage:
-    python benchmarks/bench_vision_pruning.py --config configs/apple_silicon_mps.yaml
+    python benchmarks/bench_vision_pruning.py --config configs/local_mps.yaml
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--config",
         type=str,
-        default="configs/apple_silicon_mps.yaml",
+        default="configs/local_mps.yaml",
         help="Path to YAML benchmark config file.",
     )
     parser.add_argument(

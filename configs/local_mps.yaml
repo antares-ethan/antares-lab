@@ -1,13 +1,13 @@
-# Apple Silicon (M-series 16 GB Unified Memory) runnable benchmark configuration
+# Local PyTorch (CUDA / MPS / CPU) runnable benchmark configuration
 # Executes out-of-the-box via:
-#   antares-lab bench --config configs/apple_silicon_mps.yaml
-#   or: python benchmarks/bench_vision_pruning.py --config configs/apple_silicon_mps.yaml
+#   antares-lab bench --config configs/local_mps.yaml
+#   or: python benchmarks/bench_vision_pruning.py --config configs/local_mps.yaml
 
-suite_name: vision_pruning_apple_silicon
+suite_name: vision_pruning_local
 seed: 42
 
 hardware:
-  device: auto           # Priority: cuda -> mps -> cpu (resolves to mps on Apple Silicon)
+  device: auto           # Priority: cuda -> mps -> cpu
   dtype: float16         # Uses float16 on MPS/CUDA; automatically promotes to float32 on CPU
 
 model:
@@ -41,7 +41,7 @@ profiling:
   timed_runs: 20
 
 outputs:
-  json_path: benchmarks/results/vision_pruning_apple_silicon.json
+  json_path: benchmarks/results/vision_pruning_local.json
   pareto_chart_path: docs/pareto_frontier.png
   retention_map_path: docs/token_retention_map.png
   retention_grid_size: 24

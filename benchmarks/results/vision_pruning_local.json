@@ -1,14 +1,14 @@
 {
-  "suite_name": "vision_pruning_apple_silicon",
+  "suite_name": "vision_pruning_local",
   "timestamp_utc": "2026-12-15T13:18:55Z",
   "hardware": {
     "device": "mps",
     "device_type": "mps",
-    "device_name": "Apple M5 (Apple Silicon MPS)",
+    "device_name": "MPS Backend",
     "torch_version": "2.15.0",
     "python_version": "3.12.16",
-    "os_name": "macOS 26.4 (arm64)",
-    "cpu_brand": "Apple M5",
+    "os_name": "Darwin (arm64)",
+    "cpu_brand": "arm64",
     "ram_gb": 16.0,
     "mps_available": true,
     "cuda_available": false,

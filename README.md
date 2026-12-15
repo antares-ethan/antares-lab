@@ -27,7 +27,7 @@
 | **Track 1 · Generative** | `antares_lab.generative.vision_token_pruning` | **Flagship v0.1** | Training-free multimodal vision token pruning & **DivMerge** (Saliency × Cosine-Diversity anchor selection + weighted cosine residual token merging) + drop-in HuggingFace VLM forward hook |
 | **Track 2 · Decision** | `antares_lab.decision` | **Foundation v0.1** | Typed `TrajectoryBatch` / `PolicyOptimizer` contracts and verified **GRPO** (Group Relative Policy Optimization) critic-free advantage & Schulman-$k_3$ KL-regularized clipped surrogate core |
 
-Everything runs cleanly out-of-the-box on **Apple Silicon (MPS / 16 GB Unified Memory)** and scales directly to **NVIDIA CUDA (A100/H100)** via declarative YAML configs.
+Everything runs cleanly out-of-the-box on **local PyTorch backends (`MPS` / `CPU`)** and scales directly to **NVIDIA CUDA (A100/H100)** via declarative YAML configs.
 
 ---
 
@@ -59,7 +59,7 @@ Pure pruning heuristics face an inherent trade-off at **50%–75% compression**:
 ### 1. Speedup–Fidelity Pareto Frontier (`N = 1024`)
 
 <p align="center">
-  <img src="docs/pareto_frontier.png" alt="Pareto Frontier: Speedup vs Representation Fidelity on Apple Silicon MPS" width="100%" />
+  <img src="docs/pareto_frontier.png" alt="Pareto Frontier: Speedup vs Representation Fidelity on PyTorch MPS" width="100%" />
 </p>
 
 ### 2. 2D Spatial Patch Retention & Residual Merge Map (`24×24 = 576 → 288 Tokens, 50% Budget`)
@@ -68,16 +68,15 @@ Pure pruning heuristics face an inherent trade-off at **50%–75% compression**:
   <img src="docs/token_retention_map.png" alt="2D Spatial Patch Retention and Residual Merge Heatmap" width="100%" />
 </p>
 
-### 3. Exact Measured Apple Silicon Benchmark Results
+### 3. Exact Measured Benchmark Results
 
-All numbers below are **100% real, synchronized measurements** saved in [`benchmarks/results/vision_pruning_apple_silicon.json`](benchmarks/results/vision_pruning_apple_silicon.json) — reproduced with a single command:
+All numbers below are **100% real, synchronized measurements** saved in [`benchmarks/results/vision_pruning_local.json`](benchmarks/results/vision_pruning_local.json) — reproduced with a single command:
 
 ```bash
-antares-lab bench --config configs/apple_silicon_mps.yaml
+antares-lab bench --config configs/local_mps.yaml
 ```
 
-- **Hardware**: Apple M5 (16.0 GB Unified Memory), `mps` backend, macOS 26.4 (`arm64`)
-- **Software**: Python `3.12.16`, PyTorch `2.15.0`, `float16`
+- **Backend**: PyTorch `mps` (`float16`), Python `3.12.16`, PyTorch `2.15.0`
 - **Workload**: 16-Layer Transformer Prefill Stack (`D = 1024`, `H = 16`, GQA `H_kv = 4`, SwiGLU `mlp_ratio = 4.0`, `B = 1`), `warmup = 6`, `timed = 20`, `seed = 42`
 
 #### High-Resolution Visual Sequence: `N = 1024` (`32×32` patches, Baseline Prefill = `53.25 ms`, KV Cache = `16.00 MiB`)
@@ -132,8 +131,8 @@ Verify your resolved hardware (`CUDA → MPS → CPU`) and reproduce the benchma
 # Inspect resolved accelerator & PyTorch build
 antares-lab info
 
-# Run the Apple Silicon MPS benchmark & regenerate JSON + PNG charts
-antares-lab bench --config configs/apple_silicon_mps.yaml
+# Run the local MPS/CPU benchmark & regenerate JSON + PNG charts
+antares-lab bench --config configs/local_mps.yaml
 
 # Run 7B-scale CUDA ablations on an A100/H100 node
 antares-lab bench --config configs/cuda_a100_7b.yaml
@@ -192,12 +191,12 @@ loss, metrics = grpo.compute_loss(batch)
 ```text
 antares-lab/
 ├── configs/
-│   ├── apple_silicon_mps.yaml      # Out-of-the-box Apple Silicon MPS/CPU benchmark config
+│   ├── local_mps.yaml              # Out-of-the-box local MPS/CPU benchmark config
 │   └── cuda_a100_7b.yaml           # 28-layer 7B+ VLM CUDA single/multi-GPU ablation config
 ├── benchmarks/
 │   ├── bench_vision_pruning.py     # Runnable benchmark & figure generation script
 │   └── results/
-│       └── vision_pruning_apple_silicon.json
+│       └── vision_pruning_local.json
 ├── docs/
 │   ├── pareto_frontier.png         # Real measured Pareto frontier & 75%-pruning breakdown
 │   └── token_retention_map.png     # 24x24 2D spatial patch retention & residual merge map
@@ -215,7 +214,7 @@ antares-lab/
 ## Dual-Track Research Roadmap
 
 - **Track 1 — Generative Efficiency (`antares_lab.generative`)**
-  - [x] **v0.1**: Unified `BaseVisionTokenPruner` interface, 4 vectorized strategies (`UniformStride`, `NormSaliency`, `AttentionSaliency`, flagship `DivMerge`), drop-in `HuggingFaceVisionPrunerHook`, Apple Silicon MPS & CUDA configs.
+  - [x] **v0.1**: Unified `BaseVisionTokenPruner` interface, 4 vectorized strategies (`UniformStride`, `NormSaliency`, `AttentionSaliency`, flagship `DivMerge`), drop-in `HuggingFaceVisionPrunerHook`, local MPS/CPU & CUDA configs.
   - [ ] **v0.2**: Dynamic multi-tile Qwen2.5-VL / InternVL resolution-aware token budgeting + VLM evaluation harness (TextVQA / DocVQA / ChartQA accuracy vs. TTFT Pareto).
   - [ ] **v0.3**: Layer-progressive prefill pruning schedules & KV-cache mixed-precision quantization co-design.
 - **Track 2 — Decision & RL Post-Training (`antares_lab.decision`)**

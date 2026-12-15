@@ -57,7 +57,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_bench = sub.add_parser("bench", help="Run a YAML-configured vision token pruning benchmark.")
     p_bench.add_argument(
         "--config",
-        default="configs/apple_silicon_mps.yaml",
+        default="configs/local_mps.yaml",
         help="Path to YAML benchmark configuration.",
     )
     p_bench.add_argument(
