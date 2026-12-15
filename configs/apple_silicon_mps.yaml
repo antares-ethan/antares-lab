@@ -1,0 +1,48 @@
+# Apple Silicon (M-series 16 GB Unified Memory) runnable benchmark configuration
+# Executes out-of-the-box via:
+#   antares-lab bench --config configs/apple_silicon_mps.yaml
+#   or: python benchmarks/bench_vision_pruning.py --config configs/apple_silicon_mps.yaml
+
+suite_name: vision_pruning_apple_silicon
+seed: 42
+
+hardware:
+  device: auto           # Priority: cuda -> mps -> cpu (resolves to mps on Apple Silicon)
+  dtype: float16         # Uses float16 on MPS/CUDA; automatically promotes to float32 on CPU
+
+model:
+  num_layers: 16         # 2B-class VLM decoder prefill stack (~515 MiB fp16 on MPS)
+  hidden_dim: 1024
+  num_heads: 16
+  num_kv_heads: 4        # Modern GQA ratio (4:1, matching Qwen2.5-VL / SmolVLM family)
+  mlp_ratio: 4.0
+
+workload:
+  batch_size: 1
+  grid_sizes: [24, 32]   # 24x24 = 576 tokens (ViT-L/14 @ 336px), 32x32 = 1024 tokens (SigLIP/Qwen-VL high-res)
+  num_probe_queries: 24
+  keep_ratios: [1.0, 0.75, 0.50, 0.25]
+
+strategies:
+  - uniform_stride
+  - norm_saliency
+  - attention_saliency
+  - div_merge
+
+div_merge:
+  saliency_weight: 0.55
+  merge_threshold: 0.35
+  merge_alpha: 1.0
+  diversity_rounds: 8
+  density_weight: 0.30
+
+profiling:
+  warmup_runs: 6
+  timed_runs: 20
+
+outputs:
+  json_path: benchmarks/results/vision_pruning_apple_silicon.json
+  pareto_chart_path: docs/pareto_frontier.png
+  retention_map_path: docs/token_retention_map.png
+  retention_grid_size: 24
+  retention_keep_ratio: 0.50

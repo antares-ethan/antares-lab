@@ -1,0 +1,77 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "antares-lab"
+version = "0.1.0"
+description = "Open-source Model Optimization Research Lab: training-free multimodal vision token pruning & residual merging (Generative) and GRPO policy optimization primitives (Decision)."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [
+  { name = "Ethan Pu", email = "356863045+antares-ethan@users.noreply.github.com" },
+]
+keywords = [
+  "llm",
+  "multimodal",
+  "vlm",
+  "vision-token-pruning",
+  "token-merging",
+  "model-optimization",
+  "grpo",
+  "reinforcement-learning",
+  "pytorch",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+  "torch>=2.2.0",
+  "numpy>=1.26.0",
+  "matplotlib>=3.8.0",
+  "pillow>=10.2.0",
+  "pyyaml>=6.0.1",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0.0",
+  "ruff>=0.8.0",
+]
+hf = [
+  "transformers>=4.45.0",
+  "accelerate>=0.34.0",
+  "safetensors>=0.4.3",
+]
+
+[project.scripts]
+antares-lab = "antares_lab.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/antares_lab"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -q"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+src = ["src", "tests", "benchmarks"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "NPY", "RUF"]
+ignore = ["E501", "RUF001"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+docstring-code-format = true

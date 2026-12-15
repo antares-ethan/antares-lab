@@ -1,0 +1,80 @@
+"""Command-line entrypoint for Antares Lab (`antares-lab`)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+from antares_lab.core import collect_device_info, resolve_device
+
+
+def _cmd_info(args: argparse.Namespace) -> int:
+    device = resolve_device(args.device)
+    info = collect_device_info(device)
+    print(json.dumps(info.to_dict(), indent=2))
+    return 0
+
+
+def _cmd_bench(args: argparse.Namespace) -> int:
+    # Lazy import so `antares-lab info` stays lightweight without loading matplotlib
+    from antares_lab.generative.vision_token_pruning.benchmark import (
+        load_yaml_config,
+        run_vision_pruning_benchmark,
+    )
+
+    cfg = load_yaml_config(args.config)
+    report = run_vision_pruning_benchmark(
+        cfg,
+        device_override=args.device,
+        generate_plots=not args.no_plots,
+        root_dir=Path(args.root_dir) if args.root_dir else None,
+    )
+    hw = report.hardware
+    print(
+        f"Suite: {report.suite_name} | Device: {hw['device_name']} | PyTorch {hw['torch_version']}"
+    )
+    for grid in report.config["grid_sizes"]:
+        seq_len = int(grid) * int(grid)
+        print(f"\n### N={seq_len}\n")
+        print(report.to_markdown_table(seq_len=seq_len))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="antares-lab",
+        description="Antares Lab — Model Optimization Research Lab CLI",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_info = sub.add_parser("info", help="Print resolved compute device and PyTorch metadata.")
+    p_info.add_argument(
+        "--device", default="auto", help="Device preference (auto, cuda, mps, cpu)."
+    )
+    p_info.set_defaults(func=_cmd_info)
+
+    p_bench = sub.add_parser("bench", help="Run a YAML-configured vision token pruning benchmark.")
+    p_bench.add_argument(
+        "--config",
+        default="configs/apple_silicon_mps.yaml",
+        help="Path to YAML benchmark configuration.",
+    )
+    p_bench.add_argument(
+        "--device", default=None, help="Override config device (auto/cuda/mps/cpu)."
+    )
+    p_bench.add_argument("--no-plots", action="store_true", help="Skip PNG chart generation.")
+    p_bench.add_argument("--root-dir", default=None, help="Output base directory (default: CWD).")
+    p_bench.set_defaults(func=_cmd_bench)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,48 @@
+# NVIDIA A100 / H100 (40GB / 80GB) 7B+ VLM ablation configuration
+# Mirrors Qwen2.5-VL-7B / LLaVA-OneVision-7B decoder geometry (28 layers, D=3584, GQA 28/4)
+# Usage on a CUDA node:
+#   antares-lab bench --config configs/cuda_a100_7b.yaml
+
+suite_name: vision_pruning_cuda_a100_7b
+seed: 42
+
+hardware:
+  device: cuda           # Requires NVIDIA CUDA GPU; change to cuda:0 / auto if desired
+  dtype: bfloat16        # Native Tensor Core bf16 on Ampere/Hopper GPUs
+
+model:
+  num_layers: 28         # 7B-class VLM decoder depth (Qwen2.5-VL-7B geometry)
+  hidden_dim: 3584
+  num_heads: 28
+  num_kv_heads: 4        # 7:1 GQA matching Qwen2.5-VL-7B KV cache layout
+  mlp_ratio: 3.5
+
+workload:
+  batch_size: 4          # Multi-image / batched VLM serving prefill
+  grid_sizes: [24, 32, 48]  # 576, 1024, and 2304 (high-res dynamic tiling) visual tokens
+  num_probe_queries: 32
+  keep_ratios: [1.0, 0.75, 0.50, 0.25]
+
+strategies:
+  - uniform_stride
+  - norm_saliency
+  - attention_saliency
+  - div_merge
+
+div_merge:
+  saliency_weight: 0.55
+  merge_threshold: 0.35
+  merge_alpha: 1.0
+  diversity_rounds: 8
+  density_weight: 0.30
+
+profiling:
+  warmup_runs: 10
+  timed_runs: 50
+
+outputs:
+  json_path: benchmarks/results/vision_pruning_cuda_a100_7b.json
+  pareto_chart_path: docs/pareto_frontier_cuda_a100.png
+  retention_map_path: docs/token_retention_map_cuda_a100.png
+  retention_grid_size: 24
+  retention_keep_ratio: 0.50
