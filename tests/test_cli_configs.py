@@ -33,6 +33,11 @@ def test_shipped_yaml_configs_are_valid() -> None:
     assert kv_cfg["suite_name"] == "kv_quant_local"
     assert "suite_a" in kv_cfg and "suite_b" in kv_cfg
 
+    sparse_cfg = load_yaml_config(REPO_ROOT / "configs/sparse_attn_local.yaml")
+    assert sparse_cfg["suite_name"] == "sparse_attn_local"
+    assert "suite_a" in sparse_cfg and "suite_b" in sparse_cfg and "suite_c" in sparse_cfg
+    assert sparse_cfg["suite_a"]["seq_lens"] == [1024, 2048, 4096]
+
     for rec_rel in ("configs/rec_agent_local.yaml", "configs/rec_agent_cuda.yaml"):
         rec_cfg = load_yaml_config(REPO_ROOT / rec_rel)
         assert "suite_name" in rec_cfg

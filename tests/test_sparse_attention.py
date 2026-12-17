@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import math
+from pathlib import Path
 
 import pytest
 import torch
@@ -21,6 +23,9 @@ from antares_lab.generative.sparse_attention import (
     compute_nsa_sparsity_stats,
     compute_selection_block_indices,
     dense_causal_sdpa,
+    generate_niah_workload,
+    load_sparse_attn_config,
+    run_sparse_attention_benchmark,
     selected_block_attention,
     sliding_window_attention,
 )
@@ -879,3 +884,157 @@ def test_nsa_cached_decode_matches_full_prefill_suffix(decode_steps: int) -> Non
             nsa_dec.selected_block_indices,
             nsa_pre.selected_block_indices[:, :, -decode_steps:, :],
         )
+
+
+def test_generate_niah_workload_shapes_placements_and_determinism() -> None:
+    """generate_niah_workload alternates interior/boundary needles deterministically with outliers."""
+    wl_a = generate_niah_workload(
+        seq_len=512,
+        num_heads=8,
+        num_kv_heads=2,
+        head_dim=32,
+        depths=(0.20, 0.50, 0.75),
+        trials_per_depth=2,
+        needle_len=6,
+        select_block_size=32,
+        num_sink_tokens=4,
+        recent_window=32,
+        num_outlier_channels=4,
+        seed=77,
+    )
+    wl_b = generate_niah_workload(
+        seq_len=512,
+        num_heads=8,
+        num_kv_heads=2,
+        head_dim=32,
+        depths=(0.20, 0.50, 0.75),
+        trials_per_depth=2,
+        needle_len=6,
+        select_block_size=32,
+        num_sink_tokens=4,
+        recent_window=32,
+        num_outlier_channels=4,
+        seed=77,
+    )
+    assert wl_a.q.shape == (6, 8, 1, 32)
+    assert wl_a.k.shape == (6, 2, 512, 32)
+    assert wl_a.v.shape == (6, 2, 512, 32)
+    assert torch.equal(wl_a.q, wl_b.q)
+    assert torch.equal(wl_a.k, wl_b.k)
+    assert wl_a.is_boundary_straddle == (False, False, True, True, False, False)
+    # Boundary-straddling needles must span two consecutive 32-token blocks
+    for pos, is_bnd in zip(wl_a.needle_positions, wl_a.is_boundary_straddle, strict=True):
+        if is_bnd:
+            assert pos // 32 < (pos + wl_a.needle_len - 1) // 32
+        else:
+            assert pos // 32 == (pos + wl_a.needle_len - 1) // 32
+
+    with pytest.raises(ValueError, match="num_kv_heads"):
+        generate_niah_workload(num_heads=7, num_kv_heads=2)
+    with pytest.raises(ValueError, match="seq_len"):
+        generate_niah_workload(seq_len=64, select_block_size=64)
+
+
+def test_sparse_attention_benchmark_end_to_end_cpu_smoke(tmp_path: Path) -> None:
+    """Mini CPU run exercises Suites A/B/C, NSA x Sink-KIVI co-design, JSON, Markdown & 300-DPI PNG."""
+    mini_cfg = {
+        "suite_name": "sparse_attn_smoke",
+        "seed": 42,
+        "hardware": {"device": "cpu", "dtype": "float32"},
+        "profiling": {"warmup_runs": 1, "timed_runs": 2},
+        "model": {
+            "batch_size": 2,
+            "num_heads": 8,
+            "num_kv_heads": 2,
+            "head_dim": 32,
+            "num_layers": 4,
+        },
+        "nsa": {
+            "compress_block_size": 16,
+            "compress_stride": 8,
+            "select_block_size": 32,
+            "num_selected_blocks": 5,
+            "num_initial_blocks": 1,
+            "num_local_blocks": 2,
+            "window_size": 48,
+            "compress_mode": "mlp_residual",
+            "query_chunk_size": 32,
+            "gate_calib_steps": 8,
+            "gate_calib_lr": 0.05,
+        },
+        "suite_a": {
+            "seq_lens": [256, 512],
+            "methods": ["dense_sdpa", "sliding_window", "block_topk", "nsa_3branch"],
+        },
+        "suite_b": {
+            "seq_len": 512,
+            "depths": [0.20, 0.45, 0.70],
+            "trials_per_depth": 1,
+            "needle_len": 6,
+            "num_sink_tokens": 4,
+            "recent_window": 32,
+            "num_outlier_channels": 4,
+        },
+        "suite_c": {
+            "seq_len": 512,
+            "group_size": 32,
+            "num_sink_tokens": 4,
+            "recent_window": 32,
+            "methods": [
+                "dense_fp16",
+                "nsa_fp16",
+                "nsa_naive_int4",
+                "nsa_sink_kivi_int4",
+                "nsa_naive_int2",
+                "nsa_sink_kivi_int2",
+            ],
+        },
+        "outputs": {
+            "json_path": "out/sparse_smoke.json",
+            "chart_path": "out/sparse_smoke.png",
+        },
+    }
+
+    report = run_sparse_attention_benchmark(
+        mini_cfg,
+        device_override="cpu",
+        generate_plots=True,
+        root_dir=tmp_path,
+    )
+    assert len(report.suite_a_records) == 2 * 4
+    assert len(report.suite_b_records) == 3 * 4
+    assert len(report.suite_c_records) == 6
+
+    # NSA outperforms sliding window on distant NIAH retrieval at S=512
+    by_a = {(r.seq_len, r.method): r for r in report.suite_a_records}
+    assert (
+        by_a[(512, "nsa_3branch")].attn_cosine_sim > by_a[(512, "sliding_window")].attn_cosine_sim
+    )
+    assert by_a[(512, "nsa_3branch")].decode_kv_reduction > 1.0
+
+    # NSA x Sink-KIVI 4-bit compounds storage compression with NSA active token sparsity
+    by_c = {r.method: r for r in report.suite_c_records}
+    assert by_c["nsa_sink_kivi_int4"].storage_compression_ratio > 2.0
+    assert (
+        by_c["nsa_sink_kivi_int4"].effective_decode_bw_reduction
+        > by_c["nsa_fp16"].effective_decode_bw_reduction
+    )
+    assert by_c["nsa_sink_kivi_int4"].attn_cosine_sim > by_c["nsa_naive_int2"].attn_cosine_sim
+
+    # Markdown tables, JSON payload, and 300-DPI PNG chart are cleanly generated
+    assert "nsa_3branch" in report.to_markdown_suite_a()
+    assert "boundary" in report.to_markdown_suite_b()
+    assert "Sink-KIVI 4-bit" in report.to_markdown_suite_c()
+
+    json_out = tmp_path / "out" / "sparse_smoke.json"
+    chart_out = tmp_path / "out" / "sparse_smoke.png"
+    assert json_out.exists()
+    assert chart_out.exists() and chart_out.stat().st_size > 20_000
+    payload = json.loads(json_out.read_text(encoding="utf-8"))
+    assert payload["suite_name"] == "sparse_attn_smoke"
+    assert len(payload["suite_a"]["records"]) == 8
+    assert len(payload["suite_c"]["records"]) == 6
+
+    # Missing config file raises FileNotFoundError
+    with pytest.raises(FileNotFoundError):
+        load_sparse_attn_config(tmp_path / "does_not_exist.yaml")

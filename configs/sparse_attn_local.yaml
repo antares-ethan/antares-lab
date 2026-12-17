@@ -1,0 +1,68 @@
+# Local PyTorch (CUDA / MPS / CPU) Native Sparse Attention (NSA) benchmark config
+# Executes out-of-the-box via:
+#   python benchmarks/bench_sparse_attention.py --config configs/sparse_attn_local.yaml
+
+suite_name: sparse_attn_local
+seed: 42
+
+hardware:
+  device: auto           # Priority: cuda -> mps -> cpu
+  dtype: float16         # Uses float16 on MPS/CUDA; automatically promotes to float32 on CPU
+
+profiling:
+  warmup_runs: 6
+  timed_runs: 20
+
+model:
+  batch_size: 16         # Batched long-context decode serving geometry (S_q = 1)
+  num_heads: 32          # 8:1 GQA ratio (matches modern 7B-70B decoder geometry)
+  num_kv_heads: 4
+  head_dim: 64
+  num_layers: 16         # Multi-layer KV footprint accounting for co-design suite
+
+nsa:
+  compress_block_size: 32
+  compress_stride: 16
+  select_block_size: 64
+  num_selected_blocks: 6 # 1 initial anchor + 2 local blocks + 3 dynamic GQA-shared blocks
+  num_initial_blocks: 1
+  num_local_blocks: 2
+  window_size: 128
+  compress_mode: mlp_residual
+  query_chunk_size: 128
+  gate_calib_steps: 45
+  gate_calib_lr: 0.05
+
+suite_a:
+  seq_lens: [1024, 2048, 4096]
+  methods:
+    - dense_sdpa
+    - sliding_window
+    - block_topk
+    - nsa_3branch
+
+suite_b:
+  seq_len: 4096
+  depths: [0.10, 0.25, 0.40, 0.55, 0.70, 0.85]
+  trials_per_depth: 3
+  needle_len: 8
+  num_sink_tokens: 4
+  recent_window: 64
+  num_outlier_channels: 6
+
+suite_c:
+  seq_len: 4096
+  group_size: 64         # Aligns 1:1 with NSA select_block_size = 64
+  num_sink_tokens: 4
+  recent_window: 64
+  methods:
+    - dense_fp16
+    - nsa_fp16
+    - nsa_naive_int4
+    - nsa_sink_kivi_int4
+    - nsa_naive_int2
+    - nsa_sink_kivi_int2
+
+outputs:
+  json_path: benchmarks/results/sparse_attn_local.json
+  chart_path: docs/sparse_attention_frontier.png

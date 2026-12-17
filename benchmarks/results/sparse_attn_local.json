@@ -1,0 +1,603 @@
+{
+  "suite_name": "sparse_attn_local",
+  "timestamp_utc": "2026-12-17T01:13:31Z",
+  "hardware": {
+    "device": "mps",
+    "device_type": "mps",
+    "device_name": "MPS Backend",
+    "torch_version": "2.15.0",
+    "python_version": "3.12.16",
+    "os_name": "Darwin (arm64)",
+    "cpu_brand": "arm64",
+    "ram_gb": 16.0,
+    "mps_available": true,
+    "cuda_available": false,
+    "dtype": "float16"
+  },
+  "config": {
+    "seed": 42,
+    "warmup_runs": 6,
+    "timed_runs": 20,
+    "model": {
+      "batch_size": 16,
+      "num_heads": 32,
+      "num_kv_heads": 4,
+      "head_dim": 64,
+      "num_layers": 16
+    },
+    "nsa": {
+      "compress_block_size": 32,
+      "compress_stride": 16,
+      "select_block_size": 64,
+      "num_selected_blocks": 6,
+      "num_initial_blocks": 1,
+      "num_local_blocks": 2,
+      "window_size": 128,
+      "compress_mode": "mlp_residual",
+      "query_chunk_size": 128,
+      "gate_calib_steps": 45,
+      "gate_calib_lr": 0.05
+    }
+  },
+  "suite_a": {
+    "meta": {
+      "batch_size": 16,
+      "num_heads": 32,
+      "num_kv_heads": 4,
+      "head_dim": 64,
+      "seq_lens": [
+        1024,
+        2048,
+        4096
+      ],
+      "compress_block_size": 32,
+      "compress_stride": 16,
+      "select_block_size": 64,
+      "num_selected_blocks": 6,
+      "num_initial_blocks": 1,
+      "num_local_blocks": 2,
+      "window_size": 128
+    },
+    "records": [
+      {
+        "seq_len": 1024,
+        "method": "dense_sdpa",
+        "display_name": "Dense SDPA",
+        "decode_median_ms": 2.4314,
+        "decode_p95_ms": 2.8846,
+        "decode_speedup": 1.0,
+        "active_kv_tokens_decode": 1024,
+        "decode_kv_reduction": 1.0,
+        "prefill_kv_reduction": 1.0,
+        "attn_cosine_sim": 1.0,
+        "attn_rel_l2_err": 0.0,
+        "needle_recall_pct": 100.0,
+        "peak_memory_mb": 37.394
+      },
+      {
+        "seq_len": 1024,
+        "method": "sliding_window",
+        "display_name": "Sliding Window",
+        "decode_median_ms": 0.4475,
+        "decode_p95_ms": 0.4677,
+        "decode_speedup": 5.433,
+        "active_kv_tokens_decode": 128,
+        "decode_kv_reduction": 8.0,
+        "prefill_kv_reduction": 4.269,
+        "attn_cosine_sim": 0.13457,
+        "attn_rel_l2_err": 1.25073,
+        "needle_recall_pct": 0.0,
+        "peak_memory_mb": 37.394
+      },
+      {
+        "seq_len": 1024,
+        "method": "block_topk",
+        "display_name": "Block Top-K",
+        "decode_median_ms": 1.4664,
+        "decode_p95_ms": 1.7458,
+        "decode_speedup": 1.658,
+        "active_kv_tokens_decode": 400,
+        "decode_kv_reduction": 2.56,
+        "prefill_kv_reduction": 1.708,
+        "attn_cosine_sim": 0.9324,
+        "attn_rel_l2_err": 0.16262,
+        "needle_recall_pct": 69.44,
+        "peak_memory_mb": 37.394
+      },
+      {
+        "seq_len": 1024,
+        "method": "nsa_3branch",
+        "display_name": "NSA 3-Branch (Ours)",
+        "decode_median_ms": 1.8404,
+        "decode_p95_ms": 2.0946,
+        "decode_speedup": 1.321,
+        "active_kv_tokens_decode": 575,
+        "decode_kv_reduction": 1.781,
+        "prefill_kv_reduction": 1.157,
+        "attn_cosine_sim": 0.97434,
+        "attn_rel_l2_err": 0.09551,
+        "needle_recall_pct": 90.28,
+        "peak_memory_mb": 37.394
+      },
+      {
+        "seq_len": 2048,
+        "method": "dense_sdpa",
+        "display_name": "Dense SDPA",
+        "decode_median_ms": 4.6129,
+        "decode_p95_ms": 4.7127,
+        "decode_speedup": 1.0,
+        "active_kv_tokens_decode": 2048,
+        "decode_kv_reduction": 1.0,
+        "prefill_kv_reduction": 1.0,
+        "attn_cosine_sim": 1.0,
+        "attn_rel_l2_err": 0.0,
+        "needle_recall_pct": 100.0,
+        "peak_memory_mb": 74.927
+      },
+      {
+        "seq_len": 2048,
+        "method": "sliding_window",
+        "display_name": "Sliding Window",
+        "decode_median_ms": 0.4371,
+        "decode_p95_ms": 0.459,
+        "decode_speedup": 10.554,
+        "active_kv_tokens_decode": 128,
+        "decode_kv_reduction": 16.0,
+        "prefill_kv_reduction": 8.26,
+        "attn_cosine_sim": 0.16831,
+        "attn_rel_l2_err": 1.22806,
+        "needle_recall_pct": 0.0,
+        "peak_memory_mb": 74.927
+      },
+      {
+        "seq_len": 2048,
+        "method": "block_topk",
+        "display_name": "Block Top-K",
+        "decode_median_ms": 1.6621,
+        "decode_p95_ms": 1.8427,
+        "decode_speedup": 2.775,
+        "active_kv_tokens_decode": 416,
+        "decode_kv_reduction": 4.923,
+        "prefill_kv_reduction": 3.031,
+        "attn_cosine_sim": 0.92284,
+        "attn_rel_l2_err": 0.16956,
+        "needle_recall_pct": 73.61,
+        "peak_memory_mb": 74.927
+      },
+      {
+        "seq_len": 2048,
+        "method": "nsa_3branch",
+        "display_name": "NSA 3-Branch (Ours)",
+        "decode_median_ms": 1.9947,
+        "decode_p95_ms": 2.2468,
+        "decode_speedup": 2.313,
+        "active_kv_tokens_decode": 639,
+        "decode_kv_reduction": 3.205,
+        "prefill_kv_reduction": 2.012,
+        "attn_cosine_sim": 0.96503,
+        "attn_rel_l2_err": 0.11243,
+        "needle_recall_pct": 91.67,
+        "peak_memory_mb": 74.927
+      },
+      {
+        "seq_len": 4096,
+        "method": "dense_sdpa",
+        "display_name": "Dense SDPA",
+        "decode_median_ms": 9.1064,
+        "decode_p95_ms": 9.4992,
+        "decode_speedup": 1.0,
+        "active_kv_tokens_decode": 4096,
+        "decode_kv_reduction": 1.0,
+        "prefill_kv_reduction": 1.0,
+        "attn_cosine_sim": 1.0,
+        "attn_rel_l2_err": 0.0,
+        "needle_recall_pct": 100.0,
+        "peak_memory_mb": 146.474
+      },
+      {
+        "seq_len": 4096,
+        "method": "sliding_window",
+        "display_name": "Sliding Window",
+        "decode_median_ms": 0.4428,
+        "decode_p95_ms": 0.4601,
+        "decode_speedup": 20.568,
+        "active_kv_tokens_decode": 128,
+        "decode_kv_reduction": 32.0,
+        "prefill_kv_reduction": 16.256,
+        "attn_cosine_sim": 0.08542,
+        "attn_rel_l2_err": 1.28413,
+        "needle_recall_pct": 0.0,
+        "peak_memory_mb": 146.474
+      },
+      {
+        "seq_len": 4096,
+        "method": "block_topk",
+        "display_name": "Block Top-K",
+        "decode_median_ms": 2.0126,
+        "decode_p95_ms": 2.2408,
+        "decode_speedup": 4.525,
+        "active_kv_tokens_decode": 448,
+        "decode_kv_reduction": 9.143,
+        "prefill_kv_reduction": 5.551,
+        "attn_cosine_sim": 0.9012,
+        "attn_rel_l2_err": 0.19038,
+        "needle_recall_pct": 75.0,
+        "peak_memory_mb": 146.474
+      },
+      {
+        "seq_len": 4096,
+        "method": "nsa_3branch",
+        "display_name": "NSA 3-Branch (Ours)",
+        "decode_median_ms": 2.3229,
+        "decode_p95_ms": 2.5575,
+        "decode_speedup": 3.92,
+        "active_kv_tokens_decode": 767,
+        "decode_kv_reduction": 5.34,
+        "prefill_kv_reduction": 3.472,
+        "attn_cosine_sim": 0.96681,
+        "attn_rel_l2_err": 0.17571,
+        "needle_recall_pct": 94.44,
+        "peak_memory_mb": 146.474
+      }
+    ]
+  },
+  "suite_b": {
+    "meta": {
+      "seq_len": 4096,
+      "depths_pct": [
+        10,
+        25,
+        40,
+        55,
+        70,
+        85
+      ],
+      "trials_per_depth": 3,
+      "needle_len": 8,
+      "select_block_size": 64,
+      "dense_needle_mass_pct": 69.05,
+      "dense_sink_mass_pct": 15.47,
+      "dense_recent_mass_pct": 10.14,
+      "nsa_mean_gates": {
+        "compressed": 0.0009,
+        "selected": 0.9032,
+        "sliding": 0.0008
+      }
+    },
+    "records": [
+      {
+        "depth_pct": 10,
+        "placement": "interior",
+        "method": "dense_sdpa",
+        "display_name": "Dense SDPA",
+        "attn_cosine_sim": 1.0,
+        "attn_rel_l2_err": 0.0,
+        "needle_recall_pct": 100.0
+      },
+      {
+        "depth_pct": 10,
+        "placement": "interior",
+        "method": "sliding_window",
+        "display_name": "Sliding Window",
+        "attn_cosine_sim": -0.01623,
+        "attn_rel_l2_err": 1.3536,
+        "needle_recall_pct": 0.0
+      },
+      {
+        "depth_pct": 10,
+        "placement": "interior",
+        "method": "block_topk",
+        "display_name": "Block Top-K",
+        "attn_cosine_sim": 0.99999,
+        "attn_rel_l2_err": 0.02324,
+        "needle_recall_pct": 100.0
+      },
+      {
+        "depth_pct": 10,
+        "placement": "interior",
+        "method": "nsa_3branch",
+        "display_name": "NSA 3-Branch (Ours)",
+        "attn_cosine_sim": 0.99999,
+        "attn_rel_l2_err": 0.12123,
+        "needle_recall_pct": 100.0
+      },
+      {
+        "depth_pct": 25,
+        "placement": "boundary",
+        "method": "dense_sdpa",
+        "display_name": "Dense SDPA",
+        "attn_cosine_sim": 1.0,
+        "attn_rel_l2_err": 0.0,
+        "needle_recall_pct": 100.0
+      },
+      {
+        "depth_pct": 25,
+        "placement": "boundary",
+        "method": "sliding_window",
+        "display_name": "Sliding Window",
+        "attn_cosine_sim": 0.13327,
+        "attn_rel_l2_err": 1.25215,
+        "needle_recall_pct": 0.0
+      },
+      {
+        "depth_pct": 25,
+        "placement": "boundary",
+        "method": "block_topk",
+        "display_name": "Block Top-K",
+        "attn_cosine_sim": 0.93556,
+        "attn_rel_l2_err": 0.148,
+        "needle_recall_pct": 58.33
+      },
+      {
+        "depth_pct": 25,
+        "placement": "boundary",
+        "method": "nsa_3branch",
+        "display_name": "NSA 3-Branch (Ours)",
+        "attn_cosine_sim": 0.99995,
+        "attn_rel_l2_err": 0.06198,
+        "needle_recall_pct": 100.0
+      },
+      {
+        "depth_pct": 40,
+        "placement": "interior",
+        "method": "dense_sdpa",
+        "display_name": "Dense SDPA",
+        "attn_cosine_sim": 1.0,
+        "attn_rel_l2_err": 0.0,
+        "needle_recall_pct": 100.0
+      },
+      {
+        "depth_pct": 40,
+        "placement": "interior",
+        "method": "sliding_window",
+        "display_name": "Sliding Window",
+        "attn_cosine_sim": 0.10245,
+        "attn_rel_l2_err": 1.25627,
+        "needle_recall_pct": 0.0
+      },
+      {
+        "depth_pct": 40,
+        "placement": "interior",
+        "method": "block_topk",
+        "display_name": "Block Top-K",
+        "attn_cosine_sim": 0.99995,
+        "attn_rel_l2_err": 0.0698,
+        "needle_recall_pct": 100.0
+      },
+      {
+        "depth_pct": 40,
+        "placement": "interior",
+        "method": "nsa_3branch",
+        "display_name": "NSA 3-Branch (Ours)",
+        "attn_cosine_sim": 0.99995,
+        "attn_rel_l2_err": 0.09462,
+        "needle_recall_pct": 100.0
+      },
+      {
+        "depth_pct": 55,
+        "placement": "boundary",
+        "method": "dense_sdpa",
+        "display_name": "Dense SDPA",
+        "attn_cosine_sim": 1.0,
+        "attn_rel_l2_err": 0.0,
+        "needle_recall_pct": 100.0
+      },
+      {
+        "depth_pct": 55,
+        "placement": "boundary",
+        "method": "sliding_window",
+        "display_name": "Sliding Window",
+        "attn_cosine_sim": 0.07139,
+        "attn_rel_l2_err": 1.28431,
+        "needle_recall_pct": 0.0
+      },
+      {
+        "depth_pct": 55,
+        "placement": "boundary",
+        "method": "block_topk",
+        "display_name": "Block Top-K",
+        "attn_cosine_sim": 0.73122,
+        "attn_rel_l2_err": 0.40535,
+        "needle_recall_pct": 41.67
+      },
+      {
+        "depth_pct": 55,
+        "placement": "boundary",
+        "method": "nsa_3branch",
+        "display_name": "NSA 3-Branch (Ours)",
+        "attn_cosine_sim": 0.90933,
+        "attn_rel_l2_err": 0.26843,
+        "needle_recall_pct": 83.33
+      },
+      {
+        "depth_pct": 70,
+        "placement": "interior",
+        "method": "dense_sdpa",
+        "display_name": "Dense SDPA",
+        "attn_cosine_sim": 1.0,
+        "attn_rel_l2_err": 0.0,
+        "needle_recall_pct": 100.0
+      },
+      {
+        "depth_pct": 70,
+        "placement": "interior",
+        "method": "sliding_window",
+        "display_name": "Sliding Window",
+        "attn_cosine_sim": 0.11271,
+        "attn_rel_l2_err": 1.28195,
+        "needle_recall_pct": 0.0
+      },
+      {
+        "depth_pct": 70,
+        "placement": "interior",
+        "method": "block_topk",
+        "display_name": "Block Top-K",
+        "attn_cosine_sim": 0.96874,
+        "attn_rel_l2_err": 0.14433,
+        "needle_recall_pct": 91.67
+      },
+      {
+        "depth_pct": 70,
+        "placement": "interior",
+        "method": "nsa_3branch",
+        "display_name": "NSA 3-Branch (Ours)",
+        "attn_cosine_sim": 0.96838,
+        "attn_rel_l2_err": 0.29743,
+        "needle_recall_pct": 91.67
+      },
+      {
+        "depth_pct": 85,
+        "placement": "boundary",
+        "method": "dense_sdpa",
+        "display_name": "Dense SDPA",
+        "attn_cosine_sim": 1.0,
+        "attn_rel_l2_err": 0.0,
+        "needle_recall_pct": 100.0
+      },
+      {
+        "depth_pct": 85,
+        "placement": "boundary",
+        "method": "sliding_window",
+        "display_name": "Sliding Window",
+        "attn_cosine_sim": 0.10896,
+        "attn_rel_l2_err": 1.27648,
+        "needle_recall_pct": 0.0
+      },
+      {
+        "depth_pct": 85,
+        "placement": "boundary",
+        "method": "block_topk",
+        "display_name": "Block Top-K",
+        "attn_cosine_sim": 0.77174,
+        "attn_rel_l2_err": 0.3516,
+        "needle_recall_pct": 58.33
+      },
+      {
+        "depth_pct": 85,
+        "placement": "boundary",
+        "method": "nsa_3branch",
+        "display_name": "NSA 3-Branch (Ours)",
+        "attn_cosine_sim": 0.92327,
+        "attn_rel_l2_err": 0.21059,
+        "needle_recall_pct": 91.67
+      }
+    ]
+  },
+  "suite_c": {
+    "meta": {
+      "seq_len": 4096,
+      "num_layers": 16,
+      "num_heads": 32,
+      "num_kv_heads": 4,
+      "head_dim": 64,
+      "group_size": 64,
+      "num_sink_tokens": 4,
+      "recent_window": 64,
+      "nsa_decode_active_sparsity": 5.34
+    },
+    "records": [
+      {
+        "method": "dense_fp16",
+        "label": "Dense SDPA \u00b7 FP16",
+        "short_label": "Dense SDPA\nFP16",
+        "attention_kind": "dense",
+        "quant_method": "fp16_baseline",
+        "quant_bits": 16,
+        "effective_bits": 16.0,
+        "kv_mb": 64.0,
+        "kv_reduction_pct": 0.0,
+        "storage_compression_ratio": 1.0,
+        "active_kv_sparsity_ratio": 1.0,
+        "effective_decode_bw_reduction": 1.0,
+        "attn_cosine_sim": 1.0,
+        "attn_rel_l2_err": 0.0,
+        "needle_recall_pct": 100.0
+      },
+      {
+        "method": "nsa_fp16",
+        "label": "NSA 3-Branch \u00b7 FP16",
+        "short_label": "NSA 3-Branch\nFP16",
+        "attention_kind": "nsa",
+        "quant_method": "fp16_baseline",
+        "quant_bits": 16,
+        "effective_bits": 16.0,
+        "kv_mb": 64.0,
+        "kv_reduction_pct": 0.0,
+        "storage_compression_ratio": 1.0,
+        "active_kv_sparsity_ratio": 5.34,
+        "effective_decode_bw_reduction": 5.34,
+        "attn_cosine_sim": 0.96681,
+        "attn_rel_l2_err": 0.17571,
+        "needle_recall_pct": 94.44
+      },
+      {
+        "method": "nsa_naive_int4",
+        "label": "NSA \u00d7 Naive Per-Token 4-bit",
+        "short_label": "NSA \u00d7 Naive\n4-bit",
+        "attention_kind": "nsa",
+        "quant_method": "naive_token_int4",
+        "quant_bits": 4,
+        "effective_bits": 4.5,
+        "kv_mb": 18.0,
+        "kv_reduction_pct": 71.88,
+        "storage_compression_ratio": 3.556,
+        "active_kv_sparsity_ratio": 5.34,
+        "effective_decode_bw_reduction": 18.988,
+        "attn_cosine_sim": 0.94067,
+        "attn_rel_l2_err": 0.33355,
+        "needle_recall_pct": 91.67
+      },
+      {
+        "method": "nsa_sink_kivi_int4",
+        "label": "NSA \u00d7 Sink-KIVI 4-bit (Ours)",
+        "short_label": "NSA \u00d7 Sink-KIVI\n4-bit",
+        "attention_kind": "nsa",
+        "quant_method": "sink_kivi_int4",
+        "quant_bits": 4,
+        "effective_bits": 4.691,
+        "kv_mb": 18.7646,
+        "kv_reduction_pct": 70.68,
+        "storage_compression_ratio": 3.411,
+        "active_kv_sparsity_ratio": 5.34,
+        "effective_decode_bw_reduction": 18.214,
+        "attn_cosine_sim": 0.9631,
+        "attn_rel_l2_err": 0.2283,
+        "needle_recall_pct": 94.44
+      },
+      {
+        "method": "nsa_naive_int2",
+        "label": "NSA \u00d7 Naive Per-Token 2-bit",
+        "short_label": "NSA \u00d7 Naive\n2-bit",
+        "attention_kind": "nsa",
+        "quant_method": "naive_token_int2",
+        "quant_bits": 2,
+        "effective_bits": 2.5,
+        "kv_mb": 10.0,
+        "kv_reduction_pct": 84.38,
+        "storage_compression_ratio": 6.4,
+        "active_kv_sparsity_ratio": 5.34,
+        "effective_decode_bw_reduction": 34.178,
+        "attn_cosine_sim": 0.17173,
+        "attn_rel_l2_err": 1.29227,
+        "needle_recall_pct": 80.56
+      },
+      {
+        "method": "nsa_sink_kivi_int2",
+        "label": "NSA \u00d7 Sink-KIVI 2-bit (Ours)",
+        "short_label": "NSA \u00d7 Sink-KIVI\n2-bit",
+        "attention_kind": "nsa",
+        "quant_method": "sink_kivi_int2",
+        "quant_bits": 2,
+        "effective_bits": 2.724,
+        "kv_mb": 10.8975,
+        "kv_reduction_pct": 82.97,
+        "storage_compression_ratio": 5.873,
+        "active_kv_sparsity_ratio": 5.34,
+        "effective_decode_bw_reduction": 31.363,
+        "attn_cosine_sim": 0.88449,
+        "attn_rel_l2_err": 0.6187,
+        "needle_recall_pct": 94.44
+      }
+    ]
+  }
+}
