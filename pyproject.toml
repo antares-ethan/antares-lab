@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "antares-lab"
-version = "0.2.0"
-description = "Open-source Model Optimization Research Lab: VLM vision token pruning (DivMerge), sink-aware asymmetric KV-cache quantization (Sink-KIVI), GRPO RL post-training, and an end-to-end generative recommendation agent (RQ-VAE + Prefix-Trie + GRPO)."
+version = "0.3.0"
+description = "Open-source Model Optimization Research Lab: Native Sparse Attention (NSA), VLM vision token pruning (DivMerge), sink-aware asymmetric KV-cache quantization (Sink-KIVI), GRPO RL post-training, and an end-to-end generative recommendation agent (RQ-VAE + Prefix-Trie + GRPO)."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
@@ -16,6 +16,9 @@ keywords = [
   "llm",
   "multimodal",
   "vlm",
+  "sparse-attention",
+  "native-sparse-attention",
+  "long-context",
   "vision-token-pruning",
   "token-merging",
   "kv-cache-quantization",

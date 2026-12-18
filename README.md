@@ -19,21 +19,69 @@
 
 ## Overview
 
-**Antares Lab (`v0.2`)** is a structured, hardware-portable research codebase exploring inference efficiency, RL post-training, and agentic generative recommendation across three interconnected tracks:
+**Antares Lab (`v0.3`)** is a structured, hardware-portable research codebase exploring inference efficiency, RL post-training, and agentic generative recommendation across three interconnected tracks:
 
 | Track | Module | Status | Research Focus & Verified Highlights |
 | :--- | :--- | :---: | :--- |
 | **Core** | `antares_lab.core` | Verified | `CUDA → MPS → CPU` device resolver, deterministic seeding, synchronized wall-clock & accelerator memory profiler, JSON/Markdown reporters |
+| **Track 1 · Sparse Attention** | `antares_lab.generative.sparse_attention` | **v0.3 NEW** | **Three-Branch Native Sparse Attention (`NSA`)** (overlapping compressed coarse + GQA-shared selected fine blocks + chunked sliding window + sigmoid gate fusion) & **`NSA × Sink-KIVI`** co-design (**3.92× decode speedup at S=4096, 94.4% NIAH recall, 18.21× effective decode KV bandwidth reduction**) + [Architecture Blueprint RFC](docs/architecture/native-sparse-attention.md) |
+| **Track 1 · KV Compression** | `antares_lab.generative.kv_quant` | **v0.2** | **`Sink-KIVI`** asymmetric 2/4/8-bit bit-packed KV-cache quantization (per-channel Key + per-token Value + FP16 sink/recent protection) & **`DivMerge × Sink-KIVI`** co-design (**12.56× KV at 0.9991 cos**, up to **20.21× KV**) |
 | **Track 1 · Generative Efficiency** | `antares_lab.generative.vision_token_pruning` | **v0.1** | Training-free VLM vision token pruning & **`DivMerge`** (MMR diversity + weighted cosine residual merging) + drop-in HuggingFace hook (**3.01× E2E speedup, −75% KV, 0.997 query cos**) |
-| **Track 1 · KV Compression** | `antares_lab.generative.kv_quant` | **v0.2 NEW** | **`Sink-KIVI`** asymmetric 2/4/8-bit bit-packed KV-cache quantization (per-channel Key + per-token Value + FP16 sink/recent protection) & **`DivMerge × Sink-KIVI`** co-design (**12.56× KV at 0.9991 cos**, up to **20.21× KV**) |
 | **Track 2 · Decision & RL** | `antares_lab.decision` | **v0.1** | Typed `TrajectoryBatch` / `PolicyOptimizer` contracts and critic-free **`GRPOOptimizer`** (group-relative advantages, Dr. GRPO toggle, Schulman-$k_3$ KL, DAPO asymmetric Clip-Higher) |
-| **Track 3 · Unified Rec-Agent** | `antares_lab.rec_agent` | **v0.2 NEW** | **End-to-End Generative Recommendation Agent** unifying Track 1 & Track 2: multi-level **RQ-VAE Semantic IDs** + dynamic bitmask **Prefix-Trie** decoding + multi-turn **Memory/Tools/Reflection** + direct **`GRPOOptimizer`** RL post-training (**+75% NDCG@10 over SFT+Trie, 100% compliance, 81% cold-start recall**) + [Architecture Blueprint RFC](docs/architecture/generative-rec-agent.md) |
+| **Track 3 · Unified Rec-Agent** | `antares_lab.rec_agent` | **v0.2** | **End-to-End Generative Recommendation Agent** unifying Track 1 & Track 2: multi-level **RQ-VAE Semantic IDs** + dynamic bitmask **Prefix-Trie** decoding + multi-turn **Memory/Tools/Reflection** + direct **`GRPOOptimizer`** RL post-training (**+75% NDCG@10 over SFT+Trie, 100% compliance, 81% cold-start recall**) + [Architecture Blueprint RFC](docs/architecture/generative-rec-agent.md) |
 
 Everything runs out-of-the-box on **local PyTorch backends (`MPS` / `CPU`)** and scales directly to **NVIDIA CUDA (`A100` / `H100`)** via declarative YAML configs.
 
 ---
 
-## 1. End-to-End Generative Recommendation Agent (`antares_lab.rec_agent`) — v0.2
+## 1. Native Sparse Attention (`NSA`) & `Sink-KIVI` Co-Design (`antares_lab.generative.sparse_attention`) — v0.3
+
+> Full mathematical causality invariants, GQA hardware tiling, `G = l'` paged KV-cache alignment & honest scope boundaries: **[Architecture Blueprint RFC (English)](docs/architecture/native-sparse-attention.md)** | **[架构蓝图 RFC (简体中文)](docs/architecture/native-sparse-attention.zh-CN.md)**
+
+Following the hardware-aligned three-branch Native Sparse Attention paradigm (Yuan et al., 2025), `antares_lab.generative.sparse_attention` combines three exact causal branches fused by per-head learnable sigmoid gates (`BranchGateMLP`):
+
+1. **Overlapping Compressed Coarse Branch (`TokenCompressor`)**: Learnable intra-block positional MLP with block-mean residual (`l = 32, d = 16`) compresses global history and emits free routing scores $p_t^{\text{cmp}}$ whose overlapping stride bridges selection-block boundaries.
+2. **GQA-Shared Selected Fine Block Branch (`selected_block_attention`)**: Maps $p_t^{\text{cmp}}$ via an exact probability-conserving fractional token-overlap matrix $M \in \mathbb{R}^{N_{\text{cmp}} \times N_{\text{slc}}}$, aggregates scores across all $G = H_q / H_{kv}$ heads in each KV group, pins initial anchor and local blocks, and gathers fine blocks (`l' = 64`) once per KV group with exact token-level causality.
+3. **Chunked Local Sliding Window Branch (`sliding_window_attention`)**: Preserves recent high-frequency context in $O(S_q \cdot w)$ memory with zero $O(S^2)$ mask materialization.
+4. **Orthogonal `NSA × Sink-KIVI` Co-Design (`G = l' = 64`)**: Composes active decode token sparsity (`5.34×`) directly with real `uint8` bit-packed `Sink-KIVI` KV storage compression (`3.41×` at 4-bit, `5.87×` at 2-bit) for **`18.21×`–`31.36×` effective decode KV bandwidth reduction**.
+
+<p align="center">
+  <img src="docs/sparse_attention_frontier.png" alt="Native Sparse Attention Scaling, NIAH Block-Boundary Retrieval and Joint NSA x Sink-KIVI Co-Design Frontier" width="100%" />
+</p>
+
+### Suite A · Batched Decode Scaling & NIAH Retrieval (`B = 16`, 8:1 GQA `32:4`, `D_head = 64`, `benchmarks/results/sparse_attn_local.json`)
+
+Reproduce via `antares-lab bench-sparse --config configs/sparse_attn_local.yaml` (PyTorch `2.15.0`, `MPS Backend`, `float16`, `seed=42`, NSA `l=32, d=16, l'=64, n=6, w=128`):
+
+| Context `S` | Method | Decode Median / P95 (ms) | Speedup | Active Decode KV | Decode KV Red. | Attn Cos ↑ | Rel L2 ↓ | NIAH Recall ↑ |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 1024 | `dense_sdpa` | 2.431 / 2.885 | 1.00× | 1024 | 1.00× | 1.0000 | 0.0000 | 100.0% |
+| 1024 | `block_topk` | 1.466 / 1.746 | 1.66× | 400 | 2.56× | 0.9324 | 0.1626 | 69.4% |
+| 1024 | **`nsa_3branch`** | **1.840 / 2.095** | **1.32×** | **575** | **1.78×** | **0.9743** | **0.0955** | **90.3%** |
+| 2048 | `dense_sdpa` | 4.613 / 4.713 | 1.00× | 2048 | 1.00× | 1.0000 | 0.0000 | 100.0% |
+| 2048 | `block_topk` | 1.662 / 1.843 | 2.78× | 416 | 4.92× | 0.9228 | 0.1696 | 73.6% |
+| 2048 | **`nsa_3branch`** | **1.995 / 2.247** | **2.31×** | **639** | **3.21×** | **0.9650** | **0.1124** | **91.7%** |
+| 4096 | `dense_sdpa` | 9.106 / 9.499 | 1.00× | 4096 | 1.00× | 1.0000 | 0.0000 | 100.0% |
+| 4096 | `sliding_window` | 0.443 / 0.460 | 20.57× | 128 | 32.00× | 0.0854 | 1.2841 | 0.0% |
+| 4096 | `block_topk` | 2.013 / 2.241 | 4.53× | 448 | 9.14× | 0.9012 | 0.1904 | 75.0% |
+| 4096 | **`nsa_3branch`** | **2.323 / 2.558** | **3.92×** | **767** | **5.34×** | **0.9668** | **0.1757** | **94.4%** |
+
+### Suite C · Joint `NSA 3-Branch × Sink-KIVI` Co-Design Frontier (`S = 4096`, 16-Layer GQA, `G = 64 = l'`)
+
+| Co-Design Configuration | Eff. Bits | 16L KV (MiB) | Storage Comp. | Active Sparsity | Eff. Decode BW Red. | Attn Cos ↑ | Rel L2 ↓ | NIAH Recall ↑ |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Dense SDPA · FP16 | 16.00 | 64.00 (-0.0%) | 1.00× | 1.00× | 1.00× | 1.0000 | 0.0000 | 100.0% |
+| NSA 3-Branch · FP16 | 16.00 | 64.00 (-0.0%) | 1.00× | 5.34× | 5.34× | 0.9668 | 0.1757 | 94.4% |
+| NSA × Naive Per-Token 4-bit | 4.50 | 18.00 (-71.9%) | 3.56× | 5.34× | 18.99× | 0.9407 | 0.3336 | 91.7% |
+| **NSA × Sink-KIVI 4-bit (Sweet Spot)** | **4.69** | **18.76 (-70.7%)** | **3.41×** | **5.34×** | **18.21×** | **0.9631** | **0.2283** | **94.4%** |
+| NSA × Naive Per-Token 2-bit | 2.50 | 10.00 (-84.4%) | 6.40× | 5.34× | 34.18× | 0.1717 | 1.2923 | 80.6% |
+| **NSA × Sink-KIVI 2-bit (Extreme)** | **2.72** | **10.90 (-83.0%)** | **5.87×** | **5.34×** | **31.36×** | **0.8845** | **0.6187** | **94.4%** |
+
+> **Key Takeaways**: (1) At `S = 4096`, **NSA** accelerates batched decode by **3.92×** (`9.11 ms → 2.32 ms`, `5.34×` fewer active KV tokens) while maintaining **94.4% NIAH recall / 0.9668 cosine**; on boundary-straddling depths (`25%* / 55%* / 85%*`), overlapping compression rescues **`+38.9 pp`** recall over non-overlapping `Block Top-K` (`91.7%` vs `52.8%`), while `Sliding Window` drops to `0.0%`. (2) Aligning **`Sink-KIVI` `G = 64 = l'`** delivers **`18.21×` effective decode KV bandwidth reduction** (`64.0 → 18.8 MiB`) at identical **`94.4%` recall** and `0.9631` cosine — whereas naive 2-bit collapses to `Cos = 0.1717` under persistent K-channel outliers and `Sink-KIVI 2-bit` restores `0.8845` cosine / `94.4%` recall at `31.36×` effective decode BW reduction.
+
+---
+
+## 2. End-to-End Generative Recommendation Agent (`antares_lab.rec_agent`) — v0.2
 
 > Full industrial system design, P99 ≤ 80 ms serving latency budget, 10M+ SKU Trie scaling & GRPO reward-hacking playbook: **[Architecture Blueprint RFC (English)](docs/architecture/generative-rec-agent.md)** | **[架构蓝图 RFC (简体中文)](docs/architecture/generative-rec-agent.zh-CN.md)**
 
@@ -64,7 +112,7 @@ Reproduce in ~30 seconds with `antares-lab bench-rec --config configs/rec_agent_
 
 ---
 
-## 2. Sink-Aware Asymmetric KV-Cache Quantization & `DivMerge` Co-Design (`antares_lab.generative.kv_quant`) — v0.2
+## 3. Sink-Aware Asymmetric KV-Cache Quantization & `DivMerge` Co-Design (`antares_lab.generative.kv_quant`) — v0.2
 
 LLM/VLM Key caches exhibit persistent **channel-level outliers** while Value caches exhibit **token-level outliers**, and the initial attention-sink tokens absorb >40% of softmax attention mass. `AsymmetricKVQuantizer` implements **real `uint8` bit-packed 2/4/8-bit quantization** (per-channel grouped Keys + per-token grouped Values) with exact FP16 preservation on attention-sink and recent-window tokens — and composes directly with `DivMerge`'s `log(token_weights)` proportional attention.
 
@@ -100,7 +148,7 @@ LLM/VLM Key caches exhibit persistent **channel-level outliers** while Value cac
 
 ---
 
-## 3. Training-Free VLM Vision Token Pruning & `DivMerge` (`antares_lab.generative.vision_token_pruning`) — v0.1
+## 4. Training-Free VLM Vision Token Pruning & `DivMerge` (`antares_lab.generative.vision_token_pruning`) — v0.1
 
 `DivMergePruner` runs a vectorized two-stage training-free compression pass over any visual feature sequence $X \in \mathbb{R}^{B \times N \times D}$:
 1. **Batched Saliency × Cosine-Diversity (MMR) Anchor Selection** combining normalized saliency, cosine novelty, and cluster density.
@@ -139,22 +187,26 @@ source .venv/bin/activate
 uv pip install -e ".[dev]"
 ```
 
-### Reproduce All Three Benchmarks via CLI
+### Reproduce All Four Benchmarks via CLI
 
 ```bash
 # Inspect resolved accelerator (CUDA -> MPS -> CPU)
 antares-lab info
 
-# 1. VLM Vision Token Pruning & DivMerge Pareto + 2D Map
+# 1. Native Sparse Attention (NSA) Scaling, NIAH & Sink-KIVI Co-Design (v0.3)
+antares-lab bench-sparse --config configs/sparse_attn_local.yaml
+
+# 2. VLM Vision Token Pruning & DivMerge Pareto + 2D Map
 antares-lab bench --config configs/local_mps.yaml
 
-# 2. Sink-Aware KV-Cache Quantization & DivMerge x Sink-KIVI Co-Design
+# 3. Sink-Aware KV-Cache Quantization & DivMerge x Sink-KIVI Co-Design
 antares-lab bench-kv --config configs/kv_quant_local.yaml
 
-# 3. End-to-End Generative Recommendation Agent (RQ-VAE -> SFT -> GRPO -> Agent)
+# 4. End-to-End Generative Recommendation Agent (RQ-VAE -> SFT -> GRPO -> Agent)
 antares-lab bench-rec --config configs/rec_agent_local.yaml
 
 # Scale to CUDA A100/H100 clusters
+antares-lab bench-sparse --config configs/sparse_attn_cuda.yaml
 antares-lab bench --config configs/cuda_a100_7b.yaml
 antares-lab bench-rec --config configs/rec_agent_cuda.yaml
 ```
@@ -169,9 +221,14 @@ from antares_lab import (
     QuantizedKVCache,
     TokenBudget,
     build_kv_quantizer,
+    build_sparse_attention,
 )
 
-# 1. Vision Token Pruning + Drop-in HuggingFace Hook
+# 1. Three-Branch Native Sparse Attention (NSA) drop-in Transformer layer
+nsa = build_sparse_attention("nsa_compact", hidden_dim=256, num_heads=8, num_kv_heads=2)
+out = nsa(torch.randn(2, 512, 256), return_details=True)  # exact causal + sparsity stats
+
+# 2. Vision Token Pruning + Drop-in HuggingFace Hook
 pruner = DivMergePruner(saliency_weight=0.55, merge_threshold=0.35)
 hook = HuggingFaceVisionPrunerHook(
     pruner=pruner, budget=TokenBudget(keep_ratio=0.50), preserve_prefix_tokens=1
@@ -179,7 +236,7 @@ hook = HuggingFaceVisionPrunerHook(
 with hook.attach(model.vision_tower):
     visual_out = model.vision_tower(pixel_values)
 
-# 2. Sink-Aware 4-bit Asymmetric KV-Cache Quantization (bit-packed uint8 storage)
+# 3. Sink-Aware 4-bit Asymmetric KV-Cache Quantization (bit-packed uint8 storage)
 cache = QuantizedKVCache(build_kv_quantizer("sink_kivi_int4"))
 cache.prefill(k_prefill, v_prefill)  # Preserves attention sinks + recent window in FP16
 cache.append(k_step, v_step)  # Flushes full groups into packed uint8 storage
@@ -209,30 +266,37 @@ antares-lab/
 │   ├── local_mps.yaml              # Vision token pruning local MPS/CPU benchmark
 │   ├── cuda_a100_7b.yaml           # 7B+ VLM CUDA ablation config
 │   ├── kv_quant_local.yaml         # Sink-KIVI & DivMerge co-design benchmark
+│   ├── sparse_attn_local.yaml      # NSA scaling, NIAH & Sink-KIVI co-design benchmark
+│   ├── sparse_attn_cuda.yaml       # Scaled 32-layer 16K CUDA NSA benchmark config
 │   ├── rec_agent_local.yaml        # Local 3-stage RQ-VAE + SFT + GRPO Rec-Agent
 │   └── rec_agent_cuda.yaml         # Large-scale CUDA Rec-Agent training config
 ├── benchmarks/
 │   ├── bench_vision_pruning.py
 │   ├── bench_kv_quant.py
+│   ├── bench_sparse_attention.py
 │   ├── bench_rec_agent.py
-│   └── results/                    # Real verified JSON outputs for all 3 suites
+│   └── results/                    # Real verified JSON outputs for all 4 suites
 ├── docs/
-│   ├── pareto_frontier.png         # DivMerge speedup-fidelity Pareto chart
-│   ├── token_retention_map.png     # 24x24 spatial patch retention & merge map
-│   ├── kv_quant_codesign.png       # Sink-KIVI ablation & 20.2x co-design frontier
-│   ├── rec_agent_ablation.png      # GRPO learning curve & 5-system Rec-Agent ablation
+│   ├── sparse_attention_frontier.png  # NSA decode scaling, NIAH & Sink-KIVI co-design chart
+│   ├── pareto_frontier.png            # DivMerge speedup-fidelity Pareto chart
+│   ├── token_retention_map.png        # 24x24 spatial patch retention & merge map
+│   ├── kv_quant_codesign.png          # Sink-KIVI ablation & 20.2x co-design frontier
+│   ├── rec_agent_ablation.png         # GRPO learning curve & 5-system Rec-Agent ablation
 │   └── architecture/
-│       ├── generative-rec-agent.md       # Industrial Architecture Blueprint RFC (EN)
-│       └── generative-rec-agent.zh-CN.md # 端到端生成式推荐智能体架构蓝图 RFC (ZH)
+│       ├── native-sparse-attention.md       # NSA & Sink-KIVI Co-Design RFC (EN)
+│       ├── native-sparse-attention.zh-CN.md # NSA 与 Sink-KIVI 协同设计 RFC (ZH)
+│       ├── generative-rec-agent.md          # Industrial Architecture Blueprint RFC (EN)
+│       └── generative-rec-agent.zh-CN.md    # 端到端生成式推荐智能体架构蓝图 RFC (ZH)
 ├── src/antares_lab/
-│   ├── cli.py                      # `info`, `bench`, `bench-kv`, `bench-rec`
+│   ├── cli.py                      # `info`, `bench`, `bench-kv`, `bench-sparse`, `bench-rec`
 │   ├── core/                       # Device resolver, seeding, synced profiler, reporters
 │   ├── decision/                   # TrajectoryBatch, PolicyOptimizer, GRPOOptimizer + k3 KL
 │   ├── generative/
 │   │   ├── vision_token_pruning/   # 4 pruners, DivMerge, HF hook, prefill stack
-│   │   └── kv_quant/               # Real bit-packed Sink-KIVI quantizer & GQA cache
+│   │   ├── kv_quant/               # Real bit-packed Sink-KIVI quantizer & GQA cache
+│   │   └── sparse_attention/       # Three-branch NSA, GQA selection, NIAH & Sink-KIVI co-design
 │   └── rec_agent/                  # RQ-VAE, dynamic Prefix-Trie, Transformer, GRPO trainer, Agent, adapters
-└── tests/                          # 100+ unit, MPS/CPU parity, bit-pack, GRPO & CLI smoke tests
+└── tests/                          # 130+ unit, causality, MPS/CPU parity, bit-pack, GRPO & CLI smoke tests
 ```
 
 ---
@@ -242,11 +306,12 @@ antares-lab/
 - **Track 1 — Generative Efficiency (`antares_lab.generative`)**
   - [x] **v0.1**: `DivMerge` training-free VLM vision token pruning & residual merging + `HuggingFaceVisionPrunerHook`.
   - [x] **v0.2**: `Sink-KIVI` real bit-packed 2/4/8-bit asymmetric KV-cache quantization + `DivMerge × Sink-KIVI` co-design frontier.
-  - [ ] **v0.3**: Native Sparse Attention (NSA-style compressed/selected/sliding branches) for ultra-long user behavior & multimodal contexts + TextVQA/DocVQA end-to-end eval harness.
+  - [x] **v0.3**: **Native Sparse Attention (`NSA`)** three-branch dynamic sparse attention (overlapping compressed coarse + GQA-shared selected fine blocks + chunked sliding window + learnable sigmoid gates) + `NSA × Sink-KIVI` `G = l'` co-design (`18.21×` eff. decode BW) + bilingual Architecture Blueprint RFC.
+  - [ ] **v0.5–v0.6**: Layer-skip Self-Speculative Decoding + Test-Time Compute Scaling verifier + dynamic multi-image tile budget allocation & progressive cross-layer pruning.
 - **Track 2 & Track 3 — Decision RL & Generative Recommendation Agent (`antares_lab.decision`, `antares_lab.rec_agent`)**
   - [x] **v0.1**: Critic-free `GRPOOptimizer` (group-relative advantages, Dr. GRPO, Schulman-$k_3$ KL, DAPO Clip-Higher).
   - [x] **v0.2**: End-to-End Generative Recommendation Agent (`RQVAE` + Dynamic `SemanticIDTrie` + `GenerativeRecTransformer` + direct `GRPOOptimizer` post-training + `UserPreferenceMemory`/Tools/Reflection + bilingual Architecture RFC + MovieLens/Amazon adapters).
-  - [ ] **v0.3**: End-to-end joint tokenizer–policy co-training (ETEGRec-style) + Sink-KIVI quantized KV serving for 10K+ long-horizon user interaction histories.
+  - [ ] **v0.4**: Compressed CSR/Bitset Prefix-Trie for million-scale SIDs + ETEGRec-style alternating joint tokenizer–policy alignment + `rec_agent × Sink-KIVI` ultra-long user history serving benchmark.
 
 ---
 

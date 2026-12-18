@@ -17,23 +17,71 @@
 
 ---
 
-## 项目全景（`v0.2`）
+## 项目全景（`v0.3`）
 
 **Antares Lab** 是一个结构清晰、跨硬件可复现的模型优化研究代码库，将**推理效率优化**、**强化学习后训练**与**端到端生成式推荐智能体**统一在三条互相关联的研究轨道之下：
 
 | 研究轨道 | 核心模块 | 版本 | 核心算法与实测亮点 |
 | :--- | :--- | :---: | :--- |
 | **Core 基础设施** | `antares_lab.core` | 已验证 | `CUDA → MPS → CPU` 自动设备调度、确定性随机种子、严格同步的端到端延迟与显存 Profiler、JSON/Markdown 报告器 |
+| **轨道 1 · 稀疏注意力** | `antares_lab.generative.sparse_attention` | **v0.3 新增** | **三分支原生稀疏注意力（`NSA`）**（重叠压缩粗粒度 + GQA 共享细粒度块选择 + 分块局部滑窗 + 可学习 Sigmoid 门控）与 **`NSA × Sink-KIVI`** 协同设计（**`S=4096` 解码加速 3.92×、NIAH 召回 94.4%、有效解码 KV 带宽压降 18.21×**）+ [架构蓝图 RFC](docs/architecture/native-sparse-attention.zh-CN.md) |
+| **轨道 1 · KV 量化** | `antares_lab.generative.kv_quant` | **v0.2** | **`Sink-KIVI`** 真实 `uint8` 位打包 2/4/8-bit 非对称 KV-Cache 量化（逐通道 Key + 逐 Token Value + FP16 Sink/近窗保护）与 **`DivMerge × Sink-KIVI`** 联合压缩（**12.56× 压缩保持 0.9991 余弦**，极限 **20.21×**） |
 | **轨道 1 · 视觉剪枝** | `antares_lab.generative.vision_token_pruning` | **v0.1** | 免训练多模态视觉 Token 剪枝与 **`DivMerge`**（MMR 多样性 + 加权余弦残差合并）+ 零侵入 HuggingFace Hook（**3.01× E2E 加速、-75% KV、0.997 查询余弦**） |
-| **轨道 1 · KV 量化** | `antares_lab.generative.kv_quant` | **v0.2 新增** | **`Sink-KIVI`** 真实 `uint8` 位打包 2/4/8-bit 非对称 KV-Cache 量化（逐通道 Key + 逐 Token Value + FP16 Sink/近窗保护）与 **`DivMerge × Sink-KIVI`** 联合压缩（**12.56× 压缩保持 0.9991 余弦**，极限 **20.21×**） |
 | **轨道 2 · 决策与 RL** | `antares_lab.decision` | **v0.1** | 强类型 `TrajectoryBatch` / `PolicyOptimizer` 契约与无 Critic **`GRPOOptimizer`**（组内相对优势、Dr. GRPO 开关、Schulman-$k_3$ KL、DAPO 非对称 Clip-Higher） |
-| **轨道 3 · 生成式推荐 Agent** | `antares_lab.rec_agent` | **v0.2 新增** | 打通轨道 1 与轨道 2 的**端到端生成式推荐智能体**：多层 **RQ-VAE 语义 ID** + 动态位掩码 **Prefix-Trie** 零幻觉解码 + 多轮 **记忆/工具/反思** + 直连 **`GRPOOptimizer`** 后训练（**NDCG@10 较 SFT+Trie +75%、硬约束 100% 合规、冷启动召回 81%**）+ [架构蓝图 RFC](docs/architecture/generative-rec-agent.zh-CN.md) |
+| **轨道 3 · 生成式推荐 Agent** | `antares_lab.rec_agent` | **v0.2** | 打通轨道 1 与轨道 2 的**端到端生成式推荐智能体**：多层 **RQ-VAE 语义 ID** + 动态位掩码 **Prefix-Trie** 零幻觉解码 + 多轮 **记忆/工具/反思** + 直连 **`GRPOOptimizer`** 后训练（**NDCG@10 较 SFT+Trie +75%、硬约束 100% 合规、冷启动召回 81%**）+ [架构蓝图 RFC](docs/architecture/generative-rec-agent.zh-CN.md) |
 
 全套代码在**本地 PyTorch 后端（`MPS` / `CPU`）**开箱即用，并内置 **NVIDIA CUDA（`A100` / `H100`）** 声明式 YAML 实验配置，无缝迁移至 GPU 集群。
 
 ---
 
-## 1. 端到端生成式推荐智能体（`antares_lab.rec_agent`）— v0.2
+## 1. 原生稀疏注意力（`NSA`）与 `Sink-KIVI` 协同设计（`antares_lab.generative.sparse_attention`）— v0.3
+
+> 完整数学因果不变量、GQA 硬件分块、`G = l'` 分页 KV 对齐与诚实实验边界：**[架构蓝图 RFC（简体中文）](docs/architecture/native-sparse-attention.zh-CN.md)** | **[Architecture Blueprint RFC (English)](docs/architecture/native-sparse-attention.md)**
+
+遵循硬件对齐的三分支原生稀疏注意力范式（Yuan et al., 2025），`antares_lab.generative.sparse_attention` 通过逐头可学习 Sigmoid 门控（`BranchGateMLP`）融合三条严格因果注意力分支：
+
+1. **重叠压缩粗粒度全局分支（`TokenCompressor`）**：带块内位置编码与块均值残差的可学习 MLP（`l = 32, d = 16`）压缩全局上下文，并零额外开销提供粗粒度路由概率 $p_t^{\text{cmp}}$，以重叠步长弥合细粒度选择块边界。
+2. **GQA 共享细粒度块选择分支（`selected_block_attention`）**：经精确分数重合矩阵 $M \in \mathbb{R}^{N_{\text{cmp}} \times N_{\text{slc}}}$ 将 $p_t^{\text{cmp}}$ 质量守恒地映射至选择块，按 KV 组聚合全部 $G = H_q / H_{kv}$ 个头的重要性分数，锁定起始锚点与局部块，每组仅 Gather 一次细粒度块（`l' = 64`）并施加精确 Token 级因果掩码。
+3. **分块局部滑窗分支（`sliding_window_attention`）**：以 $O(S_q \cdot w)$ 显存保留高频局部语义，彻底避免实例化 $O(S^2)$ 稠密掩码。
+4. **正交 `NSA × Sink-KIVI` 协同设计（`G = l' = 64`）**：将解码活跃 Token 稀疏度（`5.34×`）与真实 `uint8` 位打包 `Sink-KIVI` 量化存储压缩（4-bit `3.41×` / 2-bit `5.87×`）相乘，实现 **`18.21×`–`31.36×` 有效解码 KV 带宽压降**。
+
+<p align="center">
+  <img src="docs/sparse_attention_frontier.png" alt="原生稀疏注意力解码缩放、NIAH 跨块边界召回与 NSA x Sink-KIVI 协同压缩前沿图" width="100%" />
+</p>
+
+### 套件 A · 批量缓存解码缩放与 NIAH 召回（`B = 16`，8:1 GQA `32:4`，`D_head = 64`，`benchmarks/results/sparse_attn_local.json`）
+
+可通过 `antares-lab bench-sparse --config configs/sparse_attn_local.yaml` 一键复现（PyTorch `2.15.0`，`MPS Backend`，`float16`，`seed=42`，NSA `l=32, d=16, l'=64, n=6, w=128`）：
+
+| 上下文 `S` | 方法 | 解码中位 / P95 (ms) | 加速比 | 活跃解码 KV | 解码 KV 压降 | 注意力余弦 ↑ | 相对 L2 ↓ | NIAH 召回 ↑ |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 1024 | `dense_sdpa` | 2.431 / 2.885 | 1.00× | 1024 | 1.00× | 1.0000 | 0.0000 | 100.0% |
+| 1024 | `block_topk` | 1.466 / 1.746 | 1.66× | 400 | 2.56× | 0.9324 | 0.1626 | 69.4% |
+| 1024 | **`nsa_3branch`** | **1.840 / 2.095** | **1.32×** | **575** | **1.78×** | **0.9743** | **0.0955** | **90.3%** |
+| 2048 | `dense_sdpa` | 4.613 / 4.713 | 1.00× | 2048 | 1.00× | 1.0000 | 0.0000 | 100.0% |
+| 2048 | `block_topk` | 1.662 / 1.843 | 2.78× | 416 | 4.92× | 0.9228 | 0.1696 | 73.6% |
+| 2048 | **`nsa_3branch`** | **1.995 / 2.247** | **2.31×** | **639** | **3.21×** | **0.9650** | **0.1124** | **91.7%** |
+| 4096 | `dense_sdpa` | 9.106 / 9.499 | 1.00× | 4096 | 1.00× | 1.0000 | 0.0000 | 100.0% |
+| 4096 | `sliding_window` | 0.443 / 0.460 | 20.57× | 128 | 32.00× | 0.0854 | 1.2841 | 0.0% |
+| 4096 | `block_topk` | 2.013 / 2.241 | 4.53× | 448 | 9.14× | 0.9012 | 0.1904 | 75.0% |
+| 4096 | **`nsa_3branch`** | **2.323 / 2.558** | **3.92×** | **767** | **5.34×** | **0.9668** | **0.1757** | **94.4%** |
+
+### 套件 C · `NSA 三分支 × Sink-KIVI` 联合协同前沿（`S = 4096`，16 层 GQA，`G = 64 = l'`）
+
+| 协同压缩配置 | 有效比特 | 16 层 KV (MiB) | 存储压缩比 | 活跃稀疏度 | 有效解码带宽压降 | 注意力余弦 ↑ | 相对 L2 ↓ | NIAH 召回 ↑ |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Dense SDPA · FP16 | 16.00 | 64.00 (-0.0%) | 1.00× | 1.00× | 1.00× | 1.0000 | 0.0000 | 100.0% |
+| NSA 3-Branch · FP16 | 16.00 | 64.00 (-0.0%) | 1.00× | 5.34× | 5.34× | 0.9668 | 0.1757 | 94.4% |
+| NSA × Naive Per-Token 4-bit | 4.50 | 18.00 (-71.9%) | 3.56× | 5.34× | 18.99× | 0.9407 | 0.3336 | 91.7% |
+| **NSA × Sink-KIVI 4-bit（协同甜点）** | **4.69** | **18.76 (-70.7%)** | **3.41×** | **5.34×** | **18.21×** | **0.9631** | **0.2283** | **94.4%** |
+| NSA × Naive Per-Token 2-bit | 2.50 | 10.00 (-84.4%) | 6.40× | 5.34× | 34.18× | 0.1717 | 1.2923 | 80.6% |
+| **NSA × Sink-KIVI 2-bit（极限压缩）** | **2.72** | **10.90 (-83.0%)** | **5.87×** | **5.34×** | **31.36×** | **0.8845** | **0.6187** | **94.4%** |
+
+> **核心结论**：① `S = 4096` 下 **NSA** 将批量解码加速 **3.92×**（`9.11 ms → 2.32 ms`，活跃解码 KV 减少 `5.34×`），同时保持 **94.4% NIAH 召回 / 0.9668 余弦**；在跨 64-Token 块边界深度（`25%* / 55%* / 85%*`），重叠压缩步长相对非重叠 `Block Top-K` 拉升 **`+38.9 pp`** 召回（`91.7%` vs `52.8%`），而滑窗基线直接归零（`0.0%`）。② 1:1 对齐 **`Sink-KIVI` `G = 64 = l'`** 实现 **`18.21×` 有效解码 KV 带宽压降**（`64.0 → 18.8 MiB`）且召回零损保持 **`94.4%`**；在 2-bit 下，朴素量化因持久通道异常值崩溃至 `Cos = 0.1717`，而 `Sink-KIVI 2-bit` 将余弦拉回 **`0.8845`**、召回保持 **`94.4%`** 并达到 **`31.36×`** 有效解码带宽压降。
+
+---
+
+## 2. 端到端生成式推荐智能体（`antares_lab.rec_agent`）— v0.2
 
 > 完整工业级系统设计、P99 ≤ 80 ms 在线服务延迟预算、千万级 SKU Trie 扩容与 GRPO 防奖励黑客指南：**[架构蓝图 RFC（简体中文）](docs/architecture/generative-rec-agent.zh-CN.md)** | **[Architecture Blueprint RFC (English)](docs/architecture/generative-rec-agent.md)**
 
@@ -64,7 +112,7 @@
 
 ---
 
-## 2. Sink-Aware 非对称 KV-Cache 量化与 `DivMerge` 联合压缩（`antares_lab.generative.kv_quant`）— v0.2
+## 3. Sink-Aware 非对称 KV-Cache 量化与 `DivMerge` 联合压缩（`antares_lab.generative.kv_quant`）— v0.2
 
 大模型 Key 缓存存在显著**持久通道异常值**，Value 缓存存在**Token 级异常值**，且序列起始 Attention-Sink Token 往往吸收 40%+ 的注意力质量。`AsymmetricKVQuantizer` 实现**真实 `uint8` 位打包 2/4/8-bit 非对称量化**（逐通道分组 Key + 逐 Token 分组 Value + 起始 Sink 与局部近窗 FP16 精确保留），并直接兼容 `DivMerge` 的 `log(token_weights)` 比例注意力。
 
@@ -100,7 +148,7 @@
 
 ---
 
-## 3. 免训练多模态视觉 Token 剪枝与 `DivMerge`（`antares_lab.generative.vision_token_pruning`）— v0.1
+## 4. 免训练多模态视觉 Token 剪枝与 `DivMerge`（`antares_lab.generative.vision_token_pruning`）— v0.1
 
 <p align="center">
   <img src="docs/pareto_frontier.png" alt="PyTorch MPS 实测加速比与表征保真度 Pareto 前沿图" width="100%" />
@@ -124,14 +172,22 @@ uv pip install -e ".[dev]"
 # 查看自动解析的 PyTorch 后端 (CUDA -> MPS -> CPU)
 antares-lab info
 
-# 1. 多模态视觉 Token 剪枝与 DivMerge 实测
+# 1. 原生稀疏注意力 (NSA) 缩放、NIAH 与 Sink-KIVI 协同实测 (v0.3)
+antares-lab bench-sparse --config configs/sparse_attn_local.yaml
+
+# 2. 多模态视觉 Token 剪枝与 DivMerge 实测
 antares-lab bench --config configs/local_mps.yaml
 
-# 2. Sink-Aware KV 量化与 DivMerge 联合压缩前沿实测
+# 3. Sink-Aware KV 量化与 DivMerge 联合压缩前沿实测
 antares-lab bench-kv --config configs/kv_quant_local.yaml
 
-# 3. 端到端生成式推荐 Agent（RQ-VAE -> SFT -> GRPO -> Agent）实测
+# 4. 端到端生成式推荐 Agent（RQ-VAE -> SFT -> GRPO -> Agent）实测
 antares-lab bench-rec --config configs/rec_agent_local.yaml
+
+# 扩展至 CUDA A100/H100 节点
+antares-lab bench-sparse --config configs/sparse_attn_cuda.yaml
+antares-lab bench --config configs/cuda_a100_7b.yaml
+antares-lab bench-rec --config configs/rec_agent_cuda.yaml
 ```
 
 ---

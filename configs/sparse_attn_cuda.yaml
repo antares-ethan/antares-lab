@@ -1,0 +1,70 @@
+# Scaled NVIDIA CUDA (A100 / H100) Native Sparse Attention (NSA) benchmark configuration
+# Targets 7B-8B decoder GQA geometry (32:4 GQA, D_head=128, 32 layers) and paper-default
+# NSA hyperparameters (l=32, d=16, l'=64, n=16, w=512) up to 16K context.
+# Usage on a CUDA node:
+#   antares-lab bench-sparse --config configs/sparse_attn_cuda.yaml
+
+suite_name: sparse_attn_cuda
+seed: 42
+
+hardware:
+  device: cuda           # Requires NVIDIA CUDA GPU; change to cuda:0 or auto if desired
+  dtype: bfloat16        # Native BF16 Tensor Core execution on Ampere / Hopper
+
+profiling:
+  warmup_runs: 10
+  timed_runs: 40
+
+model:
+  batch_size: 16         # Batched long-context decode serving geometry (S_q = 1)
+  num_heads: 32          # 8:1 GQA ratio (Llama-3 / Qwen2.5 7B-8B geometry)
+  num_kv_heads: 4
+  head_dim: 128
+  num_layers: 32         # Full 32-layer KV-cache memory accounting for co-design suite
+
+nsa:
+  compress_block_size: 32
+  compress_stride: 16
+  select_block_size: 64
+  num_selected_blocks: 16 # 1 initial anchor + 2 local blocks + 13 dynamic GQA-shared blocks
+  num_initial_blocks: 1
+  num_local_blocks: 2
+  window_size: 512
+  compress_mode: mlp_residual
+  query_chunk_size: 128
+  gate_calib_steps: 60
+  gate_calib_lr: 0.05
+
+suite_a:
+  seq_lens: [4096, 8192, 16384]
+  methods:
+    - dense_sdpa
+    - sliding_window
+    - block_topk
+    - nsa_3branch
+
+suite_b:
+  seq_len: 16384
+  depths: [0.10, 0.25, 0.40, 0.55, 0.70, 0.85]
+  trials_per_depth: 5
+  needle_len: 16
+  num_sink_tokens: 4
+  recent_window: 128
+  num_outlier_channels: 8
+
+suite_c:
+  seq_len: 16384
+  group_size: 64         # Aligns 1:1 with NSA select_block_size = 64
+  num_sink_tokens: 4
+  recent_window: 128
+  methods:
+    - dense_fp16
+    - nsa_fp16
+    - nsa_naive_int4
+    - nsa_sink_kivi_int4
+    - nsa_naive_int2
+    - nsa_sink_kivi_int2
+
+outputs:
+  json_path: benchmarks/results/sparse_attn_cuda.json
+  chart_path: docs/sparse_attention_frontier_cuda.png

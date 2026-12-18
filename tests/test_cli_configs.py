@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import torch
 import yaml
 
+import antares_lab
 from antares_lab.cli import main as cli_main
 from antares_lab.generative.vision_token_pruning.benchmark import load_yaml_config
 
@@ -37,6 +39,12 @@ def test_shipped_yaml_configs_are_valid() -> None:
     assert sparse_cfg["suite_name"] == "sparse_attn_local"
     assert "suite_a" in sparse_cfg and "suite_b" in sparse_cfg and "suite_c" in sparse_cfg
     assert sparse_cfg["suite_a"]["seq_lens"] == [1024, 2048, 4096]
+
+    sparse_cuda_cfg = load_yaml_config(REPO_ROOT / "configs/sparse_attn_cuda.yaml")
+    assert sparse_cuda_cfg["suite_name"] == "sparse_attn_cuda"
+    assert sparse_cuda_cfg["hardware"]["device"] == "cuda"
+    assert sparse_cuda_cfg["suite_a"]["seq_lens"] == [4096, 8192, 16384]
+    assert sparse_cuda_cfg["suite_c"]["group_size"] == sparse_cuda_cfg["nsa"]["select_block_size"]
 
     for rec_rel in ("configs/rec_agent_local.yaml", "configs/rec_agent_cuda.yaml"):
         rec_cfg = load_yaml_config(REPO_ROOT / rec_rel)
@@ -105,3 +113,120 @@ def test_cli_bench_smoke_cpu_with_plots(tmp_path: Path) -> None:
 
     parsed = json.loads(json_out.read_text(encoding="utf-8"))
     assert len(parsed["records"]) == 4 * 3
+
+
+def test_top_level_v03_exports_and_version() -> None:
+    assert antares_lab.__version__ == "0.3.0"
+    required = {
+        "NSA_PRESETS",
+        "BranchGateMLP",
+        "NSAConfig",
+        "NSACoreAttention",
+        "NSAOutput",
+        "NSASparsityStats",
+        "NativeSparseAttention",
+        "TokenCompressor",
+        "block_topk_attention",
+        "build_sparse_attention",
+        "compute_nsa_sparsity_stats",
+        "dense_causal_sdpa",
+        "selected_block_attention",
+        "sliding_window_attention",
+    }
+    assert required.issubset(set(antares_lab.__all__))
+    layer = antares_lab.build_sparse_attention(
+        "nsa_compact", hidden_dim=64, num_heads=4, num_kv_heads=2
+    )
+    x = torch.randn(1, 48, 64)
+    out = layer(x, return_details=True)
+    assert out.output.shape == x.shape
+    assert out.sparsity_stats is not None
+
+
+def test_cli_bench_sparse_smoke_cpu_with_plot(tmp_path: Path, capsys: object) -> None:
+    mini_cfg = {
+        "suite_name": "sparse_smoke_cpu",
+        "seed": 42,
+        "hardware": {"device": "cpu", "dtype": "float32"},
+        "profiling": {"warmup_runs": 1, "timed_runs": 2},
+        "model": {
+            "batch_size": 2,
+            "num_heads": 4,
+            "num_kv_heads": 2,
+            "head_dim": 16,
+            "num_layers": 2,
+        },
+        "nsa": {
+            "compress_block_size": 8,
+            "compress_stride": 4,
+            "select_block_size": 16,
+            "num_selected_blocks": 4,
+            "num_initial_blocks": 1,
+            "num_local_blocks": 1,
+            "window_size": 32,
+            "compress_mode": "mlp_residual",
+            "query_chunk_size": 32,
+            "gate_calib_steps": 5,
+            "gate_calib_lr": 0.05,
+        },
+        "suite_a": {
+            "seq_lens": [128, 192],
+            "methods": ["dense_sdpa", "sliding_window", "block_topk", "nsa_3branch"],
+        },
+        "suite_b": {
+            "seq_len": 192,
+            "depths": [0.25, 0.55],
+            "trials_per_depth": 1,
+            "needle_len": 4,
+            "num_sink_tokens": 4,
+            "recent_window": 16,
+            "num_outlier_channels": 2,
+        },
+        "suite_c": {
+            "seq_len": 192,
+            "group_size": 16,
+            "num_sink_tokens": 4,
+            "recent_window": 16,
+            "methods": [
+                "dense_fp16",
+                "nsa_fp16",
+                "nsa_naive_int4",
+                "nsa_sink_kivi_int4",
+                "nsa_naive_int2",
+                "nsa_sink_kivi_int2",
+            ],
+        },
+        "outputs": {
+            "json_path": "out/sparse_results.json",
+            "chart_path": "out/sparse_frontier.png",
+        },
+    }
+    cfg_path = tmp_path / "mini_sparse.yaml"
+    cfg_path.write_text(yaml.safe_dump(mini_cfg), encoding="utf-8")
+
+    code = cli_main(
+        [
+            "bench-sparse",
+            "--config",
+            str(cfg_path),
+            "--device",
+            "cpu",
+            "--root-dir",
+            str(tmp_path),
+        ]
+    )
+    assert code == 0
+    captured = capsys.readouterr()  # type: ignore[attr-defined]
+    assert "Suite A" in captured.out
+    assert "Suite B" in captured.out
+    assert "Suite C" in captured.out
+
+    json_out = tmp_path / "out" / "sparse_results.json"
+    chart_out = tmp_path / "out" / "sparse_frontier.png"
+    assert json_out.exists()
+    assert chart_out.exists() and chart_out.stat().st_size > 10_000
+
+    parsed = json.loads(json_out.read_text(encoding="utf-8"))
+    assert len(parsed["suite_a"]["records"]) == 2 * 4
+    assert len(parsed["suite_b"]["records"]) == 2 * 4
+    assert len(parsed["suite_c"]["records"]) == 6

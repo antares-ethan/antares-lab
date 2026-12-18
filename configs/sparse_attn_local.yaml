@@ -1,5 +1,6 @@
 # Local PyTorch (CUDA / MPS / CPU) Native Sparse Attention (NSA) benchmark config
 # Executes out-of-the-box via:
+#   antares-lab bench-sparse --config configs/sparse_attn_local.yaml
 #   python benchmarks/bench_sparse_attention.py --config configs/sparse_attn_local.yaml
 
 suite_name: sparse_attn_local

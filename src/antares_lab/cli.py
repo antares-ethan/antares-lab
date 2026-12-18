@@ -65,6 +65,32 @@ def _cmd_bench_kv(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_bench_sparse(args: argparse.Namespace) -> int:
+    from antares_lab.generative.sparse_attention.benchmark import (
+        load_sparse_attn_config,
+        run_sparse_attention_benchmark,
+    )
+
+    cfg = load_sparse_attn_config(args.config)
+    report = run_sparse_attention_benchmark(
+        cfg,
+        device_override=args.device,
+        generate_plots=not args.no_plots,
+        root_dir=Path(args.root_dir) if args.root_dir else None,
+    )
+    hw = report.hardware
+    print(
+        f"Suite: {report.suite_name} | Device: {hw['device_name']} | PyTorch {hw['torch_version']}"
+    )
+    print("\n### Suite A · Long-Context Decode Scaling & Active KV Efficiency\n")
+    print(report.to_markdown_suite_a())
+    print("\n### Suite B · Needle-in-a-Haystack Depth & Boundary-Straddling Profile\n")
+    print(report.to_markdown_suite_b())
+    print("\n### Suite C · Joint NSA 3-Branch x Sink-KIVI Co-Design Frontier\n")
+    print(report.to_markdown_suite_c())
+    return 0
+
+
 def _cmd_bench_rec(args: argparse.Namespace) -> int:
     from antares_lab.rec_agent.benchmark import (
         load_yaml_config,
@@ -126,6 +152,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_kv.add_argument("--no-plots", action="store_true", help="Skip PNG chart generation.")
     p_kv.add_argument("--root-dir", default=None, help="Output base directory (default: CWD).")
     p_kv.set_defaults(func=_cmd_bench_kv)
+
+    p_sparse = sub.add_parser(
+        "bench-sparse",
+        help="Run Native Sparse Attention (NSA) scaling, NIAH retrieval & Sink-KIVI co-design benchmark.",
+    )
+    p_sparse.add_argument(
+        "--config",
+        default="configs/sparse_attn_local.yaml",
+        help="Path to YAML sparse-attention benchmark configuration.",
+    )
+    p_sparse.add_argument(
+        "--device", default=None, help="Override config device (auto/cuda/mps/cpu)."
+    )
+    p_sparse.add_argument("--no-plots", action="store_true", help="Skip PNG chart generation.")
+    p_sparse.add_argument("--root-dir", default=None, help="Output base directory (default: CWD).")
+    p_sparse.set_defaults(func=_cmd_bench_sparse)
 
     p_rec = sub.add_parser(
         "bench-rec",
