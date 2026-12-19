@@ -176,12 +176,12 @@ class GenerativeRecTransformer(nn.Module):
         mask = torch.zeros(allow.shape, dtype=dtype, device=device)
         return mask.masked_fill(~allow, -1e9)
 
-    def forward(
+    def forward_with_hidden(
         self,
         input_ids: torch.Tensor,
         attention_mask: torch.Tensor | None = None,
-    ) -> torch.Tensor:
-        """Compute next-token logits of shape ``(B, T, V)``."""
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Compute next-token logits ``(B, T, V)`` and final hidden states ``(B, T, D)``."""
         _bsz, seq_len = input_ids.shape
         if seq_len > self.config.max_seq_len:
             input_ids = input_ids[:, -self.config.max_seq_len :]
@@ -199,8 +199,17 @@ class GenerativeRecTransformer(nn.Module):
         for block in self.blocks:
             x = block(x, attn_mask=attn_mask)
 
-        x = self.final_norm(x)
-        return self.lm_head(x)
+        hidden = self.final_norm(x)
+        return self.lm_head(hidden), hidden
+
+    def forward(
+        self,
+        input_ids: torch.Tensor,
+        attention_mask: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Compute next-token logits of shape ``(B, T, V)``."""
+        logits, _ = self.forward_with_hidden(input_ids, attention_mask=attention_mask)
+        return logits
 
     def compute_sft_loss(
         self,

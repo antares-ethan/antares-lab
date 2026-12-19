@@ -15,12 +15,52 @@ from __future__ import annotations
 
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 import torch
 import torch.nn.functional as F
 
 from antares_lab.rec_agent.rq_vae import SemanticIDIndex
+
+
+@runtime_checkable
+class SemanticTrieProtocol(Protocol):
+    """Shared structural interface implemented by ``SemanticIDTrie`` and compressed tries."""
+
+    vocab: RecVocab
+
+    @property
+    def num_items(self) -> int: ...
+
+    @staticmethod
+    def make_item_mask(item_ids: Collection[int]) -> int: ...
+
+    def has_any_eligible(
+        self,
+        *,
+        allowed_item_ids: Collection[int] | None = None,
+        allowed_mask: int | None = None,
+    ) -> bool: ...
+
+    def allowed_next_tokens(
+        self,
+        prefix_tokens: Sequence[int],
+        *,
+        allowed_item_ids: Collection[int] | None = None,
+        allowed_mask: int | None = None,
+    ) -> list[int]: ...
+
+    def lookup_item(self, sid_tokens: Sequence[int]) -> int | None: ...
+
+    def tokens_for_item(self, item_id: int) -> tuple[int, ...]: ...
+
+    def is_valid_sid_tokens(
+        self,
+        sid_tokens: Sequence[int],
+        *,
+        allowed_item_ids: Collection[int] | None = None,
+        allowed_mask: int | None = None,
+    ) -> bool: ...
 
 
 class RecVocab:
@@ -233,6 +273,22 @@ class SemanticIDTrie:
             node = child
         return node
 
+    def has_any_eligible(
+        self,
+        *,
+        allowed_item_ids: Collection[int] | None = None,
+        allowed_mask: int | None = None,
+    ) -> bool:
+        """Return ``True`` if at least one catalog item satisfies the runtime filter."""
+        if self.num_items == 0:
+            return False
+        mask = allowed_mask
+        if mask is None and allowed_item_ids is not None:
+            mask = self.make_item_mask(allowed_item_ids)
+        if mask is None:
+            return True
+        return (self.root.item_mask & mask) != 0
+
     def allowed_next_tokens(
         self,
         prefix_tokens: Sequence[int],
@@ -285,9 +341,9 @@ class SemanticIDTrie:
 
 
 class TrieConstrainedLogitsProcessor:
-    """Vectorized ``-inf`` logits masker enforcing ``SemanticIDTrie`` validity on ``(B, V)``."""
+    """Vectorized ``-inf`` logits masker enforcing Semantic ID Trie validity on ``(B, V)``."""
 
-    def __init__(self, trie: SemanticIDTrie) -> None:
+    def __init__(self, trie: SemanticTrieProtocol) -> None:
         self.trie = trie
 
     def __call__(
@@ -352,7 +408,7 @@ class GroupRollout:
 def constrained_beam_search(
     model: Any,
     prompt_ids: Sequence[int],
-    trie: SemanticIDTrie,
+    trie: SemanticTrieProtocol,
     vocab: RecVocab,
     *,
     beam_size: int = 12,
@@ -371,7 +427,7 @@ def constrained_beam_search(
     if mask is None and allowed_item_ids is not None:
         mask = trie.make_item_mask(allowed_item_ids)
     # If dynamic mask has zero valid items, gracefully fall back to static catalog
-    if mask is not None and (trie.root.item_mask & mask) == 0:
+    if mask is not None and not trie.has_any_eligible(allowed_mask=mask):
         mask = None
 
     effective_beam = max(beam_size, top_k)
@@ -439,7 +495,7 @@ def constrained_beam_search(
 def unconstrained_beam_search(
     model: Any,
     prompt_ids: Sequence[int],
-    trie: SemanticIDTrie,
+    trie: SemanticTrieProtocol,
     vocab: RecVocab,
     *,
     beam_size: int = 12,
@@ -510,7 +566,7 @@ def sample_constrained_group(
     model: Any,
     prompt_ids: torch.Tensor,
     prompt_mask: torch.Tensor,
-    trie: SemanticIDTrie,
+    trie: SemanticTrieProtocol,
     vocab: RecVocab,
     *,
     group_size: int = 8,

@@ -182,6 +182,19 @@ class ResidualQuantizerLayer(nn.Module):
         self.ema_embed_sum.copy_(centroids_dev)
         self.usage_count.zero_()
 
+    def soft_log_probs(self, residual: torch.Tensor, *, temperature: float = 0.5) -> torch.Tensor:
+        """Compute differentiable log-probabilities over codebook entries for ``residual (N, D)``.
+
+        Uses negative squared Euclidean distances scaled by ``temperature`` so gradients
+        flow cleanly to both the encoder residual and (when ``use_ema=False``) the codebook.
+        """
+        if temperature <= 0.0:
+            raise ValueError(f"temperature must be > 0, got {temperature}.")
+        x = residual.float()
+        cb = self.codebook.float()
+        dists = _squared_l2_distances(x, cb)
+        return F.log_softmax(-dists / float(temperature), dim=-1)
+
     def forward(
         self, residual: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, float]:
@@ -357,6 +370,54 @@ class RQVAE(nn.Module):
             vq_loss=vq_loss_total,
             perplexity_per_level=tuple(perplexities),
         )
+
+    def forward_with_soft_probs(
+        self,
+        x: torch.Tensor,
+        *,
+        temperature: float = 0.5,
+    ) -> tuple[RQVAEOutput, torch.Tensor]:
+        """Run ``RQVAE`` and also return per-level soft code log-probabilities ``(N, L, K)``.
+
+        Preserves exact residual quantization semantics while exposing differentiable
+        per-level codebook assignment distributions for end-to-end tokenizer-policy
+        alignment (e.g., ETEGRec Sequence-Item Alignment).
+        """
+        if temperature <= 0.0:
+            raise ValueError(f"temperature must be > 0, got {temperature}.")
+
+        z_e = self.encoder(x)
+        residual = z_e
+        z_q_total = torch.zeros_like(z_e)
+        vq_loss_total = z_e.new_zeros(())
+        all_codes: list[torch.Tensor] = []
+        perplexities: list[float] = []
+        level_log_probs: list[torch.Tensor] = []
+
+        for quantizer in self.quantizers:
+            level_log_probs.append(quantizer.soft_log_probs(residual, temperature=temperature))
+            z_q_lvl, codes_lvl, vq_loss_lvl, perp = quantizer(residual)
+            z_q_total = z_q_total + z_q_lvl
+            residual = residual - z_q_lvl.detach()
+            vq_loss_total = vq_loss_total + vq_loss_lvl
+            all_codes.append(codes_lvl)
+            perplexities.append(perp)
+
+        reconstructed = self.decoder(z_q_total)
+        recon_loss = F.mse_loss(reconstructed, x)
+        total_loss = recon_loss + vq_loss_total
+        codes = torch.stack(all_codes, dim=-1)
+        out = RQVAEOutput(
+            reconstructed=reconstructed,
+            z_e=z_e,
+            z_q=z_q_total,
+            codes=codes,
+            total_loss=total_loss,
+            recon_loss=recon_loss,
+            vq_loss=vq_loss_total,
+            perplexity_per_level=tuple(perplexities),
+        )
+        return out, torch.stack(level_log_probs, dim=1)
 
     @torch.no_grad()
     def encode_codes(self, x: torch.Tensor) -> torch.Tensor:

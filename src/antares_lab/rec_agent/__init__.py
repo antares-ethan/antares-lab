@@ -1,9 +1,11 @@
 """End-to-End Generative Recommendation Agent (``rec_agent``) package.
 
-Combines Residual-Quantized Semantic IDs (``RQVAE``), Dynamic Prefix-Trie constrained
-decoding (``SemanticIDTrie``), a compact causal Transformer (``GenerativeRecTransformer``),
-direct ``GRPOOptimizer`` RL post-training, and the full memory/tool/reflection
-``GenerativeRecAgent`` orchestrator.
+Combines Residual-Quantized Semantic IDs (``RQVAE``), Dynamic Prefix-Trie &
+Compressed CSR/Bitset Prefix-Trie constrained decoding (``SemanticIDTrie``,
+``CompressedSemanticIDTrie``), ETEGRec-style joint tokenizer-policy alignment
+(``JointAlignmentLoss``, ``ETEGRecJointTrainer``), a compact causal Transformer
+(``GenerativeRecTransformer``), direct ``GRPOOptimizer`` RL post-training, and
+the full memory/tool/reflection ``GenerativeRecAgent`` orchestrator.
 """
 
 from antares_lab.rec_agent.agent import (
@@ -25,6 +27,12 @@ from antares_lab.rec_agent.benchmark import (
     render_rec_agent_ablation_chart,
     run_rec_agent_benchmark,
 )
+from antares_lab.rec_agent.compressed_trie import (
+    CatalogBitset,
+    CompressedSemanticIDTrie,
+    CompressedTrieStats,
+    estimate_pointer_trie_bytes,
+)
 from antares_lab.rec_agent.datasets import (
     AmazonReviewsAdapter,
     CatalogItem,
@@ -33,6 +41,18 @@ from antares_lab.rec_agent.datasets import (
     StructuredBenchmarkConfig,
     StructuredRecBenchmark,
     UserSession,
+)
+from antares_lab.rec_agent.etegrec import (
+    ETEGRecArtifacts,
+    ETEGRecBatch,
+    ETEGRecConfig,
+    ETEGRecJointTrainer,
+    ETEGRecRoundLog,
+    ETEGRecTrainConfig,
+    JointAlignmentLoss,
+    JointAlignmentOutput,
+    build_capacity_bounded_sid_index,
+    pack_etegrec_batch,
 )
 from antares_lab.rec_agent.model import (
     GenerativeRecTransformer,
@@ -77,6 +97,7 @@ from antares_lab.rec_agent.trie import (
     GroupRollout,
     RecVocab,
     SemanticIDTrie,
+    SemanticTrieProtocol,
     TrieConstrainedLogitsProcessor,
     constrained_beam_search,
     sample_constrained_group,
@@ -87,10 +108,19 @@ __all__ = [
     "RQVAE",
     "AmazonReviewsAdapter",
     "AuditResult",
+    "CatalogBitset",
     "CatalogItem",
     "CatalogToolRegistry",
     "ColdStartBridgeResult",
+    "CompressedSemanticIDTrie",
+    "CompressedTrieStats",
     "DecodedCandidate",
+    "ETEGRecArtifacts",
+    "ETEGRecBatch",
+    "ETEGRecConfig",
+    "ETEGRecJointTrainer",
+    "ETEGRecRoundLog",
+    "ETEGRecTrainConfig",
     "EligibleCatalogResult",
     "GRPOStepLog",
     "GRPOTrainConfig",
@@ -99,6 +129,8 @@ __all__ = [
     "GroupRollout",
     "IntentPlan",
     "IntentPlanner",
+    "JointAlignmentLoss",
+    "JointAlignmentOutput",
     "MovieLensAdapter",
     "PopularityCoVisBaseline",
     "RQVAEConfig",
@@ -115,6 +147,7 @@ __all__ = [
     "SemanticIDDiagnostics",
     "SemanticIDIndex",
     "SemanticIDTrie",
+    "SemanticTrieProtocol",
     "Stage1Artifacts",
     "StructuredBenchmarkConfig",
     "StructuredRecBenchmark",
@@ -123,6 +156,7 @@ __all__ = [
     "UserPreferenceMemory",
     "UserProfile",
     "UserSession",
+    "build_capacity_bounded_sid_index",
     "build_default_think_tokens",
     "build_session_prompt",
     "category_diversity_at_k",
@@ -131,10 +165,12 @@ __all__ = [
     "compute_rec_trajectory_rewards",
     "constrained_beam_search",
     "constraint_compliance_rate",
+    "estimate_pointer_trie_bytes",
     "evaluate_predictions",
     "left_pad_sequences",
     "load_yaml_config",
     "ndcg_at_k",
+    "pack_etegrec_batch",
     "recall_at_k",
     "render_rec_agent_ablation_chart",
     "run_rec_agent_benchmark",

@@ -24,7 +24,7 @@ from antares_lab.rec_agent.rq_vae import RQVAE, SemanticIDIndex
 from antares_lab.rec_agent.trie import (
     DecodedCandidate,
     RecVocab,
-    SemanticIDTrie,
+    SemanticTrieProtocol,
     constrained_beam_search,
 )
 
@@ -358,7 +358,7 @@ class CatalogToolRegistry:
         catalog: Sequence[CatalogItem],
         rq_vae: RQVAE,
         sid_index: SemanticIDIndex,
-        trie: SemanticIDTrie,
+        trie: SemanticTrieProtocol,
         vocab: RecVocab,
     ) -> None:
         self.catalog = list(catalog)
@@ -610,7 +610,7 @@ class GenerativeRecAgent:
         model: GenerativeRecTransformer,
         rq_vae: RQVAE,
         sid_index: SemanticIDIndex,
-        trie: SemanticIDTrie,
+        trie: SemanticTrieProtocol,
         vocab: RecVocab,
         catalog: Sequence[CatalogItem],
         memory: UserPreferenceMemory | None = None,
