@@ -1,0 +1,73 @@
+# Local PyTorch (CUDA / MPS / CPU) Rec-Agent Scale Co-Design benchmark config
+# Executes out-of-the-box via:
+#   python benchmarks/bench_rec_agent_scale.py --config configs/rec_agent_scale_local.yaml
+
+suite_name: rec_agent_scale_local
+seed: 42
+
+hardware:
+  device: auto           # Priority: cuda -> mps -> cpu
+  kv_dtype: float16      # Uses float16 on MPS/CUDA; automatically promotes to float32 on CPU
+
+dataset:
+  num_items: 512
+  num_categories: 8
+  subclusters_per_category: 4
+  embed_dim: 64
+  cold_start_ratio: 0.20
+  out_of_stock_ratio: 0.16
+  num_train_sessions: 1200
+  num_val_sessions: 120
+  num_test_sessions: 180
+  history_len: 6
+  max_relevant_items: 12
+
+suite_a:
+  codebook_size: 64
+  max_disambig_size: 16
+  catalog_sizes: [1000, 5000, 10000, 50000, 200000, 1000000]
+  pointer_max_items: 10000
+  query_samples: 250
+
+suite_b:
+  seq_lens: [256, 512, 1024, 2048]
+  d_model: 128
+  n_heads: 4
+  n_layers: 4
+  served_num_layers: 16
+  served_batch_size: 32
+  beam_size: 12
+  top_k: 10
+  group_size: 32
+  num_sink_tokens: 4
+  recent_window: 32
+  warmup_runs: 3
+  timed_runs: 10
+  fidelity_prompts: 12
+  long_model_train_steps: 45
+
+suite_c:
+  rq_hidden_dim: 96
+  rq_embed_dim: 32
+  rq_num_levels: 3
+  rq_codebook_size: 16
+  rq_warmup_epochs: 45
+  sft_warmup_steps: 48
+  d_model: 96
+  n_heads: 4
+  n_layers: 3
+  num_rounds: 5
+  tokenizer_steps_per_round: 4
+  recommender_steps_per_round: 24
+  batch_size: 64
+  tokenizer_lr: 0.00025
+  recommender_lr: 0.0018
+  sia_weight: 0.20
+  psa_weight: 0.25
+  balance_weight: 0.15
+  top_k: 10
+  beam_size: 14
+
+outputs:
+  json_path: benchmarks/results/rec_agent_scale_local.json
+  chart_path: docs/rec_agent_scale_codesign.png
