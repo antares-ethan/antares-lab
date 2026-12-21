@@ -1,0 +1,75 @@
+# Scaled NVIDIA CUDA (A100 / H100 / B200) Rec-Agent Scale Co-Design benchmark config
+# Targets 5M-item CSR/Bitset Prefix-Trie scaling, 24-layer B=64 long-history Sink-KIVI
+# serving up to S=4096 (~818 lifetime items), and multi-round ETEGRec alignment on GPU.
+# Usage on a CUDA node:
+#   antares-lab bench-rec-scale --config configs/rec_agent_scale_cuda.yaml
+
+suite_name: rec_agent_scale_cuda
+seed: 42
+
+hardware:
+  device: cuda           # Requires NVIDIA CUDA GPU; change to cuda:0 or auto if desired
+  kv_dtype: float16      # Native FP16 Tensor Core execution on Ampere / Hopper / Blackwell
+
+dataset:
+  num_items: 2048
+  num_categories: 16
+  subclusters_per_category: 8
+  embed_dim: 128
+  cold_start_ratio: 0.20
+  out_of_stock_ratio: 0.16
+  num_train_sessions: 4000
+  num_val_sessions: 400
+  num_test_sessions: 600
+  history_len: 8
+  max_relevant_items: 16
+
+suite_a:
+  codebook_size: 128
+  max_disambig_size: 16
+  catalog_sizes: [10000, 100000, 500000, 1000000, 5000000]
+  pointer_max_items: 10000
+  query_samples: 500
+
+suite_b:
+  seq_lens: [512, 1024, 2048, 4096]
+  d_model: 256
+  n_heads: 8
+  n_layers: 8
+  served_num_layers: 24
+  served_batch_size: 64
+  beam_size: 16
+  top_k: 10
+  group_size: 32
+  num_sink_tokens: 4
+  recent_window: 64
+  warmup_runs: 8
+  timed_runs: 30
+  fidelity_prompts: 32
+  long_model_train_steps: 120
+
+suite_c:
+  rq_hidden_dim: 192
+  rq_embed_dim: 64
+  rq_num_levels: 3
+  rq_codebook_size: 32
+  rq_warmup_epochs: 80
+  sft_warmup_steps: 100
+  d_model: 192
+  n_heads: 6
+  n_layers: 4
+  num_rounds: 8
+  tokenizer_steps_per_round: 6
+  recommender_steps_per_round: 32
+  batch_size: 128
+  tokenizer_lr: 0.00025
+  recommender_lr: 0.0015
+  sia_weight: 0.20
+  psa_weight: 0.25
+  balance_weight: 0.15
+  top_k: 10
+  beam_size: 16
+
+outputs:
+  json_path: benchmarks/results/rec_agent_scale_cuda.json
+  chart_path: docs/rec_agent_scale_codesign_cuda.png

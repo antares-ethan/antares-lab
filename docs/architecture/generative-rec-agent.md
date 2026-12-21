@@ -1,7 +1,7 @@
 # Architecture Blueprint RFC: End-to-End Generative Recommendation Agent (`rec_agent`)
 
-**Status**: Implemented & Benchmarked (`antares_lab.rec_agent`)  
-**Paradigm**: OneRec-V2 / OneRec-Think / SIDReasoner-style Unified Generative Recommendation + GRPO RL Post-Training + Agentic Tool-Use & Reflection  
+**Status**: Implemented & Benchmarked (`v0.4.0` · `antares_lab.rec_agent`)  
+**Paradigm**: OneRec-V2 / OneRec-Think / ETEGRec / KDD-2026 STATIC-style Unified Generative Recommendation + Compressed CSR/Bitset Prefix-Trie + Long-History `Sink-KIVI` Serving + GRPO RL Post-Training + Agentic Tool-Use & Reflection  
 **Execution Targets**: CUDA / MPS / CPU (`PyTorch >= 2.2`)
 
 ---
@@ -78,7 +78,11 @@ flowchart TD
 | Module | Primary Types & Entrypoints | Responsibility |
 | :--- | :--- | :--- |
 | `rec_agent/rq_vae.py` | `RQVAE`, `ResidualQuantizerLayer`, `SemanticIDIndex`, `SemanticIDDiagnostics` | Multi-level residual quantization, K-Means++ init, EMA & dead-code revival, unique bijective SID assignment `(c0, c1, c2, d)`, prefix-to-item lookup, incremental cold-start onboarding (`register_new_item`). |
-| `rec_agent/trie.py` | `RecVocab`, `SemanticIDTrie`, `TrieConstrainedLogitsProcessor`, `constrained_beam_search`, `sample_constrained_group` | Disjoint-offset SID vocabulary, prefix trie with $O(1)$ subtree bitmask pruning, vectorized `-inf` logits masking, constrained/unconstrained beam decoding, batched GRPO group rollouts. |
+| `rec_agent/trie.py` | `RecVocab`, `SemanticIDTrie`, `SemanticTrieProtocol`, `TrieConstrainedLogitsProcessor`, `constrained_beam_search`, `sample_constrained_group` | Disjoint-offset SID vocabulary, reference prefix trie with $O(1)$ subtree bitmask pruning, protocol shared with the compressed CSR trie, vectorized `-inf` logits masking, constrained/unconstrained beam decoding, batched GRPO group rollouts. |
+| `rec_agent/compressed_trie.py` | `CompressedSemanticIDTrie`, `CatalogBitset`, `CompressedTrieStats`, `estimate_pointer_trie_bytes` | **v0.4**: Vectorized `np.lexsort` CSR + hybrid dense top-level lookup + 3-level hierarchical `uint64` `CatalogBitset` enabling million-scale SIDs (`25.69 MiB` for 1M items) and $O(1)$ zero-rebuild live OOS/budget pruning. |
+| `rec_agent/etegrec.py` | `ETEGRecJointTrainer`, `JointAlignmentLoss`, `ETEGRecConfig`, `ETEGRecTrainConfig`, `ETEGRecRoundLog`, `build_capacity_bounded_sid_index` | **v0.4**: End-to-end tokenizer–policy alignment ($\mathcal{L}_{\text{SIA}}$ symmetric sequence-item KL + $\mathcal{L}_{\text{PSA}}$ preference-semantic InfoNCE + codebook balance/dead-code revival) supporting alternating and joint schedules. |
+| `rec_agent/kv_serving.py` | `RecTransformerKVCache`, `prefill_rec_kv_cache`, `kv_cached_decode_step`, `kv_cached_constrained_beam_search`, `resolve_rec_quantizer` | **v0.4**: Direct `rec_agent × Sink-KIVI` serving engine aligning `<BOS>` sinks + quantized lifetime behavior history + FP16 recent session & `<THINK>` plan with prefix-shared constrained beam search. |
+| `rec_agent/scale_benchmark.py` | `run_rec_agent_scale_benchmark`, `RecAgentScaleReport`, `render_rec_agent_scale_chart` | **v0.4**: Reproducible 3-suite scale co-design benchmark (Suite A 1K→1M CSR Trie, Suite B long-history `Sink-KIVI` latency & fidelity, Suite C ETEGRec alternating vs. decoupled vs. joint ablation). |
 | `rec_agent/model.py` | `GenerativeRecTransformer`, `RecModelConfig`, `build_session_prompt` | Compact RMSNorm + Causal Self-Attention + SwiGLU decoder operating over history SIDs + `<THINK>` tokens; exposes `compute_sft_loss` and `evaluate_sequence_log_probs`. |
 | `rec_agent/datasets.py` | `StructuredRecBenchmark`, `MovieLensAdapter`, `AmazonReviewsAdapter`, `RecDatasetSplit` | Deterministic offline benchmark (512 items, 20% cold-start holdout, 16% stockouts, sequential drift, budget & dislike constraints) plus zero-network local file adapters for MovieLens and Amazon Reviews. |
 | `rec_agent/rewards.py` | `RecRewardConfig`, `compute_rec_trajectory_rewards`, `ndcg_at_k`, `constraint_compliance_rate`, `cold_start_recall_at_k` | Verifiable multi-objective GRPO trajectory reward functions and six-axis offline evaluation metrics. |
@@ -111,7 +115,56 @@ All metrics below are **real measured outputs** (`benchmarks/results/rec_agent_l
 
 ---
 
-## 4. Production Latency Budget (P99 ≤ 80 ms SLA)
+## 4. Million-Scale Co-Design Benchmark (`v0.4.0`): CSR/Bitset Trie × Long-History `Sink-KIVI` × ETEGRec
+
+To validate production-scale bottlenecks beyond 512-item pointer tries and short sessions, `v0.4.0` adds three concrete subsystems (`compressed_trie.py`, `kv_serving.py`, `etegrec.py`) and a unified scale co-design benchmark (`antares-lab bench-rec-scale --config configs/rec_agent_scale_local.yaml`, saved to `benchmarks/results/rec_agent_scale_local.json` and `docs/rec_agent_scale_codesign.png`, PyTorch `2.15.0`, `MPS Backend`, `float16`, `seed=42`, total runtime `20.81s`).
+
+![Antares Lab Rec-Agent Scale Co-Design Chart](../rec_agent_scale_codesign.png)
+
+### 4.1 Suite A · Million-Scale Compressed CSR/Bitset Prefix-Trie (`L = 4`, `K = 64`)
+
+Inspired by KDD 2026 STATIC (`arXiv:2602.22647`), `CompressedSemanticIDTrie` replaces Python pointer trees with a vectorized `np.lexsort` CSR array layout, dense level-0/1 lookup tables, and a 3-level hierarchical `uint64` `CatalogBitset` indexed in Trie DFS pre-order so every subtree maps to a contiguous leaf range `[lo_u, hi_u)`:
+
+| Catalog Size (Unique SIDs) | CSR + Bitset (MiB) | Bytes / Item | CSR Build (ms) | 5% Live OOS Toggle (ms) | Mean Query (μs) | Pointer Full / Struct (MiB) | Mem Savings vs. Full / Struct |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 1,000 | 0.072 | 75.95 | 0.41 | 0.07 | 9.44 | 1.106 / 0.832 | 15.3× / 11.5× |
+| 5,000 | 0.255 | 53.46 | 0.58 | 0.07 | 12.61 | 8.116 / 3.360 | 31.8× / 13.2× |
+| 10,000 | 0.455 | 47.70 | 0.79 | 0.09 | 13.59 | 22.545 / 6.066 | **49.6× / 13.3×** (43.8× build) |
+| 50,000 | 2.001 | 41.96 | 2.89 | 0.30 | 16.24 | — | — |
+| 200,000 | 7.741 | 40.59 | 9.88 | 1.09 | 19.96 | — | — |
+| **1,000,000** | **25.689** | **26.94** | **43.50** | **5.61** (50K SKUs) | **22.20** | — | Scales linearly to 10M+ (~260 MiB) |
+
+### 4.2 Suite B · Long-History `rec_agent × Sink-KIVI` Serving (`S = 256 → 2048`, `Beam = 12`, `16L × B = 32`)
+
+`RecTransformerKVCache` maps `Sink-KIVI`'s exact 3-region structure onto recommendation prompts: `<BOS>`/profile anchors (`num_sink_tokens=4`) and the active session + `<THINK>...</THINK><REC>` tokens (`recent_window=32`) stay in FP16, while long historical behavior is bit-packed into `uint8` (`G = 32`, per-channel Keys, per-token Values), followed by single-prefill prefix-shared constrained beam search:
+
+| Method @ `S = 2048` (~408 History Items) | Decode Median / P95 (ms) | Speedup vs. Uncached | 16L × B=32 KV (MiB) | KV Comp. (Eff. Bits) | Logit Cos ↑ | Rel L2 ↓ | Top-10 Overlap ↑ | Valid / Comp. |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `Uncached Recompute (FP16)` | 125.00 / 190.84 | 1.00× | 511.75 | 1.00× (16.00) | — | — | — | 100% / 100% |
+| `FP16 Prefix KV + CSR Trie` | 18.33 / 25.44 | 6.82× | 511.75 | 1.00× (16.00) | 1.00000 | 0.00000 | 100.0% | 100% / 100% |
+| `Naive Per-Token 4-bit + CSR` | — | — | 159.92 | 3.20× (5.00) | 0.99999 | 0.00282 | 98.33% | 100% / 100% |
+| **`Sink-KIVI 4-bit + CSR (Ours)`** | **21.18 / 26.83** | **5.90×** | **166.18** | **3.08× (5.20)** | **1.00000** | **0.00097** | **98.33%** | **100% / 100%** |
+| `Naive Per-Token 2-bit + CSR` | — | — | 95.95 | 5.33× (3.00) | 0.99719 | 0.05607 | 92.50% | 100% / 100% |
+| **`Sink-KIVI 2-bit + CSR (Ours)`** | **21.67 / 27.37** | **5.77×** | **103.32** | **4.95× (3.23)** | **0.99996** | **0.00839** | **95.83%** | **100% / 100%** |
+
+> **Fidelity Finding**: At 4-bit, `Sink-KIVI` lowers logit relative L2 error by **2.9×** over naive per-token quantization (`0.00097` vs. `0.00282`). At 2-bit, `Sink-KIVI` cuts relative L2 error by **6.7×** (`0.00839` vs. `0.05607`) and lifts Top-10 beam overlap by **`+3.3 pp`** (`95.83%` vs. `92.50%`) while shrinking served KV cache **4.95×** (`511.8 → 103.3 MiB`).
+
+### 4.3 Suite C · ETEGRec Joint End-to-End Alignment vs. Decoupled SFT (Matched 120 Rec Steps)
+
+Following SIGIR 2025 ETEGRec (`arXiv:2409.05546`), `JointAlignmentLoss` couples the `RQVAE` tokenizer and `GenerativeRecTransformer` via symmetric Sequence-Item Alignment ($\mathcal{L}_{\text{SIA}}$, stop-grad KL) and Preference-Semantic Alignment ($\mathcal{L}_{\text{PSA}}$, InfoNCE), plus codebook balance regularization and dead-code revival. Under strictly matched 120 recommender update steps (`512` items, `1,200` train / `180` test sessions, `5` alternating rounds):
+
+| Training & Serving Regime | NDCG@10 ↑ | Recall@10 ↑ | Cold-Start R@10 ↑ | Valid-SID / Comp. | Codebook Util | SID Drift |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `Decoupled (Frozen RQ-VAE)` | 0.3451 | 0.2792 | 0.1829 | 1.0000 / 1.0000 | 87.5% | 0.0% |
+| `ETEGRec Alternating` | 0.3489 | 0.2870 | 0.1463 | 1.0000 / 1.0000 | 77.1% | 61.1% |
+| `ETEGRec Joint` (Simultaneous) | 0.3173 | 0.2532 | 0.1162 | 1.0000 / 1.0000 | 81.3% | 92.6% |
+| **`ETEGRec Alternating + Sink-KIVI 4-bit`** | **0.3497** | **0.2875** | **0.1481** | **1.0000 / 1.0000** | **77.1%** | **61.1%** |
+
+> **Honest Engineering Takeaways**: (1) **Alternating beats simultaneous Joint optimization** (`0.3489` vs. `0.3173` NDCG@10): updating both networks simultaneously creates extreme SID non-stationarity (`92.6%` SID churn vs. `61.1%` alternating), forcing the Transformer to chase moving targets. (2) **Warm-vs-Cold Tradeoff**: Alternating alignment improves overall NDCG@10 (`+0.38 pts`) and Recall@10 (`+0.78 pts`) over frozen RQ-VAE, while slightly pulling codebooks toward warm behavioral clusters (cold-start R@10 `0.1829 → 0.1463`) — confirming why online serving should retain `cold_start_semantic_bridge` + content-anchored regularization. (3) **Zero-Loss Quantized Serving**: Serving the aligned ETEGRec checkpoint through `Sink-KIVI 4-bit` + `CompressedSemanticIDTrie` preserves full accuracy (`0.3497` NDCG@10, `100%` Valid-SID & compliance).
+
+---
+
+## 5. Production Latency Budget (P99 ≤ 80 ms SLA)
 
 The table below pairs our **production P99 ≤ 80 ms serving budget** (targeting 10M+ SKU catalogs with a 1B–3B generative policy served on GPU accelerators) with our **measured local reference latencies** from `benchmarks/results/rec_agent_local.json`:
 
@@ -126,9 +179,9 @@ The table below pairs our **production P99 ≤ 80 ms serving budget** (targeting
 
 ---
 
-## 5. Deep Production Engineering Playbook
+## 6. Deep Production Engineering Playbook
 
-### 5.1 Preventing RQ-VAE Codebook Collapse & Live Cold-Start Item Onboarding
+### 6.1 Preventing RQ-VAE Codebook Collapse & Live Cold-Start Item Onboarding
 
 **Failure Mode**: Naive VQ-VAE / RQ-VAE training suffers severe codebook collapse—especially at deeper residual levels ($l \ge 1$)—where $>70\%$ of centroids receive zero assignments, inflating collision buckets (`max_bucket_size > 100`) and destroying semantic hierarchy.
 
@@ -143,23 +196,22 @@ The table below pairs our **production P99 ≤ 80 ms serving budget** (targeting
 
 ---
 
-### 5.2 Scaling Prefix-Trie Constrained Decoding to 10M+ SKUs
+### 6.2 Scaling Prefix-Trie Constrained Decoding to 10M+ SKUs
 
-While an in-memory Python Trie with arbitrary-precision bitmasks handles up to $10^4$–$10^5$ SKUs easily in local research, scaling to **10M–100M production SKUs** requires compact memory layouts and sub-millisecond dynamic constraint masking:
+`v0.4.0` moves this design from blueprint into verified code via `CompressedSemanticIDTrie` and `CatalogBitset` (`rec_agent/compressed_trie.py`):
 
-1. **Compressed CSR / Double-Array Trie Layout**:
-   - With $L = 4$ levels and codebook size $K = 256$ ($256^3 = 16.7\text{M}$ prefixes), store the Trie as three contiguous arrays in pinned RAM/GPU HBM: `row_ptr` (`uint32`), `edge_token` (`uint16`), and `child_node` (`uint32`).
-   - Total static memory for 10M leaf items (~14M internal + leaf nodes) is roughly **`~180–260 MB`** — small enough to replicate in GPU memory on every serving worker!
-2. **Roaring Bitmap Dynamic Constraint Masks**:
-   - Instead of materializing dense $N$-bit masks per request, pre-maintain live inverted **Roaring Bitmaps** for slow-changing facets: `B_in_stock`, `B_price_tier[t]`, `B_region[r]`, and `B_category[c]`.
-   - Each internal Trie node at levels $l \in \{0, 1\}$ stores a compact subtree item-ID interval `[lo_id, hi_id)` (achieved by assigning contiguous dense internal IDs in Trie DFS pre-order!).
-   - **Critical Trick (DFS Pre-Order Interval Indexing)**: When catalog item IDs are renumbered by Trie DFS order, every subtree at every level corresponds to a single contiguous range `[lo_u, hi_u)`! Testing whether ANY eligible item exists inside child subtree $u$ reduces to a single Roaring bitmap range-intersection check `bitmap.has_any_in_range(lo_u, hi_u)` (or binary search over sorted per-user exclusion IDs) in **$O(\log M)$** time with zero bitset copying!
+1. **Compressed CSR + Hybrid Dense Layout (Verified to 1M SIDs)**:
+   - Stores level-0/1 transitions in dense flat tables and deeper levels in contiguous CSR arrays (`row_ptr`, `edge_token`, `child_node`) built via vectorized `np.lexsort`.
+   - Measured footprint is **`25.69 MiB` (`26.94 B/item`) at 1M unique 4-level SIDs** (built in `43.5 ms`), projecting linearly to **`~250–270 MiB` at 10M SKUs** — small enough to replicate inside every serving worker's HBM/RAM.
+2. **DFS Pre-Order Interval Indexing + 3-Level Hierarchical `uint64` Bitset (Roaring-Ready)**:
+   - Re-indexing leaves in Trie DFS pre-order maps every subtree $u$ at any depth to a contiguous interval `[lo_u, hi_u)`.
+   - `CatalogBitset` maintains a 3-level `uint64` bitset hierarchy (`L0` leaves → `L1` 64-leaf summary → `L2` 4,096-leaf super-summary), checking `any_in_range(lo_u, hi_u)` in $O(1)$ bit operations with zero bitset copying and toggling **50,000 live OOS items in `5.61 ms`** without rebuilding the Trie. At 10M–100M SKUs, the same DFS-interval interface drops directly onto compressed Roaring Bitmaps.
 3. **Hierarchical Shard Routing**:
-   - Partition the Trie by top-level coarse prefix `c0` across inference workers only if catalog size exceeds 100M SKUs; for $\le 50\text{M}$ SKUs, full replica + DFS-interval Roaring bitmaps eliminates network hops inside the beam loop completely.
+   - Partition the Trie by top-level coarse prefix `c0` across inference workers only if catalog size exceeds 100M SKUs; for $\le 50\text{M}$ SKUs, full replica + DFS-interval bitsets eliminates network hops inside the beam loop completely.
 
 ---
 
-### 5.3 GRPO Reward Hacking Prevention & RL Stability
+### 6.3 GRPO Reward Hacking Prevention & RL Stability
 
 Applying reinforcement learning directly to generative recommenders exposes well-known failure modes if rewards or clipping are misconfigured:
 
@@ -177,18 +229,18 @@ Applying reinforcement learning directly to generative recommenders exposes well
 
 ---
 
-### 5.4 Connecting Track 1 (`Sink-KIVI` KV Quantization) to Ultra-Long User History Serving
+### 6.4 Connecting Track 1 (`Sink-KIVI` KV Quantization) to Ultra-Long User History Serving
 
-In real-world platforms (short video, e-commerce, news feeds), users accumulate **$10^4$ to $10^5$ lifetime interaction events** ($40\text{K}$–$400\text{K}$ Semantic ID tokens at $L=4$ tokens/item). Serving a Transformer over full lifetime sequences hits the exact KV-cache memory wall addressed by Antares Lab Track 1 (`antares_lab.generative.kv_quant`):
+In real-world platforms (short video, e-commerce, news feeds), users accumulate **$10^4$ to $10^5$ lifetime interaction events** ($40\text{K}$–$400\text{K}$ Semantic ID tokens at $L=4$ tokens/item). `v0.4.0` implements this co-design end-to-end in `rec_agent/kv_serving.py` (`RecTransformerKVCache` + `kv_cached_constrained_beam_search`):
 
-- **Attention Sink + Recent Session Preservation**: Just as LLM inference concentrates attention mass on initial `<BOS>` / anchor tokens and the most recent local window, sequential recommendation attention concentrates heavily on (a) persistent user profile/anchor prefix tokens (`sink_tokens`) and (b) the current active session (`recent_window`, e.g., last 64–128 interactions).
-- **Asymmetric Middle-History Compression (`Sink-KIVI`)**: Keep the user profile sink prefix and current session window in FP16/BF16, while quantizing older historical interactions (months 1–12) per-channel for Keys and per-token for Values into INT4/INT2 via `Sink-KIVI`:
-  - **Memory Reduction**: Compresses a 32K-token user history KV cache by **4×–6×**, allowing 4× higher concurrent user batch sizes on the same GPU memory footprint.
-  - **Hierarchical Prefill Caching**: Cache quantized historical KV pages per `user_id` across requests (`prefix_kv_cache`), so each online recommendation request only prefills the latest 1–3 new clicks + `<THINK>` plan tokens + 4-step constrained SID decode!
+- **Attention Sink + Recent Session Preservation**: Sequential recommendation attention concentrates on (a) `<BOS>` / static user profile anchors (`num_sink_tokens=4`) and (b) the active session + `<THINK>...</THINK><REC>` plan (`recent_window=32..128`), both kept strictly in FP16/BF16.
+- **Asymmetric Middle-History Compression (`Sink-KIVI`)**: Older lifetime interactions are quantized per-channel for Keys and per-token for Values into real bit-packed `uint8` INT4/INT2 blocks:
+  - **Measured Local Co-Design (`S = 2048`, 16L × B = 32)**: `Sink-KIVI 4-bit + CSR` achieves **`5.90×` decode speedup** (`125.0 → 21.2 ms`) and **`3.08×` KV reduction** (`511.8 → 166.2 MiB`) at `1.0000` logit cosine / `0.00097` Rel L2 / `98.3%` Top-10 beam overlap; `Sink-KIVI 2-bit + CSR` reaches **`4.95×` KV reduction** (`103.3 MiB`) with **6.7× lower error** than naive 2-bit.
+  - **Hierarchical Prefill Caching & GPU Scaling**: Persist quantized historical KV pages per `user_id` across requests (`prefix_kv_cache`) so each request only prefills the latest clicks + `<THINK>` plan + 4-step constrained SID decode. For 5M-item CSR Trie and `S = 4096` 24-layer GPU runs, see `configs/rec_agent_scale_cuda.yaml` and `benchmarks/cloud_gpu/run_rec_agent_scale_h100.sh`.
 
 ---
 
-### 5.5 Online A/B Evaluation & Production Safety Guardrails
+### 6.5 Online A/B Evaluation & Production Safety Guardrails
 
 Before promoting any `rec_agent` checkpoint from offline replay to live traffic:
 

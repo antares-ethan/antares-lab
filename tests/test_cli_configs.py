@@ -51,6 +51,15 @@ def test_shipped_yaml_configs_are_valid() -> None:
         assert "suite_name" in rec_cfg
         assert "rq_vae" in rec_cfg and "grpo" in rec_cfg and "sft" in rec_cfg
 
+    for scale_rel, expected_dev in (
+        ("configs/rec_agent_scale_local.yaml", "auto"),
+        ("configs/rec_agent_scale_cuda.yaml", "cuda"),
+    ):
+        scale_cfg = load_yaml_config(REPO_ROOT / scale_rel)
+        assert scale_cfg["hardware"]["device"] == expected_dev
+        assert "suite_a" in scale_cfg and "suite_b" in scale_cfg and "suite_c" in scale_cfg
+        assert max(scale_cfg["suite_a"]["catalog_sizes"]) >= 1_000_000
+
 
 def test_cli_info_command(capsys: object) -> None:
     code = cli_main(["info", "--device", "cpu"])
@@ -115,8 +124,8 @@ def test_cli_bench_smoke_cpu_with_plots(tmp_path: Path) -> None:
     assert len(parsed["records"]) == 4 * 3
 
 
-def test_top_level_v03_exports_and_version() -> None:
-    assert antares_lab.__version__ == "0.3.0"
+def test_top_level_v04_exports_and_version() -> None:
+    assert antares_lab.__version__ == "0.4.0"
     required = {
         "NSA_PRESETS",
         "BranchGateMLP",
@@ -132,6 +141,24 @@ def test_top_level_v03_exports_and_version() -> None:
         "dense_causal_sdpa",
         "selected_block_attention",
         "sliding_window_attention",
+        "CatalogBitset",
+        "CompressedSemanticIDTrie",
+        "CompressedTrieStats",
+        "ETEGRecArtifacts",
+        "ETEGRecConfig",
+        "ETEGRecJointTrainer",
+        "ETEGRecRoundLog",
+        "ETEGRecTrainConfig",
+        "JointAlignmentLoss",
+        "JointAlignmentOutput",
+        "KVDecodeTelemetry",
+        "RecTransformerKVCache",
+        "SemanticTrieProtocol",
+        "estimate_pointer_trie_bytes",
+        "kv_cached_constrained_beam_search",
+        "kv_cached_decode_step",
+        "prefill_rec_kv_cache",
+        "resolve_rec_quantizer",
     }
     assert required.issubset(set(antares_lab.__all__))
     layer = antares_lab.build_sparse_attention(
@@ -141,6 +168,113 @@ def test_top_level_v03_exports_and_version() -> None:
     out = layer(x, return_details=True)
     assert out.output.shape == x.shape
     assert out.sparsity_stats is not None
+
+    bitset = antares_lab.CatalogBitset.all_ones(128)
+    assert bitset.count() == 128
+    bitset.set_leaves([0, 7, 127], False)
+    assert bitset.count() == 125
+
+
+def test_cli_bench_rec_scale_smoke_cpu_with_plot(tmp_path: Path, capsys: object) -> None:
+    mini_cfg = {
+        "suite_name": "rec_scale_smoke_cpu",
+        "seed": 42,
+        "hardware": {"device": "cpu", "kv_dtype": "float32"},
+        "dataset": {
+            "num_items": 48,
+            "num_categories": 4,
+            "subclusters_per_category": 2,
+            "embed_dim": 16,
+            "cold_start_ratio": 0.2,
+            "out_of_stock_ratio": 0.15,
+            "num_train_sessions": 40,
+            "num_val_sessions": 8,
+            "num_test_sessions": 12,
+            "history_len": 4,
+            "max_relevant_items": 6,
+        },
+        "suite_a": {
+            "codebook_size": 16,
+            "max_disambig_size": 8,
+            "catalog_sizes": [64, 128],
+            "pointer_max_items": 128,
+            "query_samples": 12,
+        },
+        "suite_b": {
+            "seq_lens": [64, 96],
+            "d_model": 32,
+            "n_heads": 2,
+            "n_layers": 2,
+            "served_num_layers": 4,
+            "served_batch_size": 4,
+            "beam_size": 4,
+            "top_k": 4,
+            "group_size": 16,
+            "num_sink_tokens": 4,
+            "recent_window": 16,
+            "warmup_runs": 1,
+            "timed_runs": 2,
+            "fidelity_prompts": 2,
+            "long_model_train_steps": 4,
+        },
+        "suite_c": {
+            "rq_hidden_dim": 32,
+            "rq_embed_dim": 16,
+            "rq_num_levels": 3,
+            "rq_codebook_size": 8,
+            "rq_warmup_epochs": 4,
+            "sft_warmup_steps": 4,
+            "d_model": 32,
+            "n_heads": 2,
+            "n_layers": 1,
+            "num_rounds": 2,
+            "tokenizer_steps_per_round": 2,
+            "recommender_steps_per_round": 4,
+            "batch_size": 16,
+            "tokenizer_lr": 0.0005,
+            "recommender_lr": 0.002,
+            "sia_weight": 0.2,
+            "psa_weight": 0.25,
+            "balance_weight": 0.15,
+            "top_k": 4,
+            "beam_size": 6,
+        },
+        "outputs": {
+            "json_path": "out/rec_scale.json",
+            "chart_path": "out/rec_scale.png",
+        },
+    }
+    cfg_path = tmp_path / "mini_rec_scale.yaml"
+    cfg_path.write_text(yaml.safe_dump(mini_cfg), encoding="utf-8")
+
+    code = cli_main(
+        [
+            "bench-rec-scale",
+            "--config",
+            str(cfg_path),
+            "--device",
+            "cpu",
+            "--root-dir",
+            str(tmp_path),
+        ]
+    )
+    assert code == 0
+    captured = capsys.readouterr()  # type: ignore[attr-defined]
+    assert "Suite A" in captured.out
+    assert "Suite B1" in captured.out
+    assert "Suite B2" in captured.out
+    assert "Suite C" in captured.out
+
+    json_out = tmp_path / "out" / "rec_scale.json"
+    chart_out = tmp_path / "out" / "rec_scale.png"
+    assert json_out.exists()
+    assert chart_out.exists() and chart_out.stat().st_size > 10_000
+
+    parsed = json.loads(json_out.read_text(encoding="utf-8"))
+    assert len(parsed["suite_a"]["records"]) == 2
+    assert len(parsed["suite_b"]["latency_records"]) == 2 * 4
+    assert len(parsed["suite_b"]["fidelity_records"]) == 5
+    assert len(parsed["suite_c"]["records"]) == 4
 
 
 def test_cli_bench_sparse_smoke_cpu_with_plot(tmp_path: Path, capsys: object) -> None:

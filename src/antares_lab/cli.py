@@ -113,6 +113,35 @@ def _cmd_bench_rec(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_bench_rec_scale(args: argparse.Namespace) -> int:
+    from antares_lab.rec_agent.scale_benchmark import (
+        load_scale_benchmark_config,
+        run_rec_agent_scale_benchmark,
+    )
+
+    cfg = load_scale_benchmark_config(args.config)
+    report = run_rec_agent_scale_benchmark(
+        cfg,
+        device_override=args.device,
+        generate_plots=not args.no_plots,
+        base_dir=Path(args.root_dir) if args.root_dir else None,
+    )
+    hw = report.hardware
+    print(
+        f"Suite: {report.suite_name} | Device: {hw['device_name']} | "
+        f"PyTorch {hw['torch_version']} (KV={hw['kv_dtype']})"
+    )
+    print("\n### Suite A · Million-Scale Compressed CSR/Bitset Prefix-Trie Scaling\n")
+    print(report.to_markdown_suite_a())
+    print("\n### Suite B1 · Long-History rec_agent x Sink-KIVI Serving Latency\n")
+    print(report.to_markdown_suite_b_latency())
+    print("\n### Suite B2 · KV Quantization Fidelity Co-Design Frontier\n")
+    print(report.to_markdown_suite_b_fidelity())
+    print("\n### Suite C · ETEGRec Joint End-to-End Alignment vs. Decoupled SFT\n")
+    print(report.to_markdown_suite_c())
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="antares-lab",
@@ -182,6 +211,27 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec.add_argument("--no-plots", action="store_true", help="Skip PNG chart generation.")
     p_rec.add_argument("--root-dir", default=None, help="Output base directory (default: CWD).")
     p_rec.set_defaults(func=_cmd_bench_rec)
+
+    p_rec_scale = sub.add_parser(
+        "bench-rec-scale",
+        help=(
+            "Run the million-scale CSR/Bitset Prefix-Trie, long-history Sink-KIVI serving, "
+            "and ETEGRec joint alignment co-design benchmark."
+        ),
+    )
+    p_rec_scale.add_argument(
+        "--config",
+        default="configs/rec_agent_scale_local.yaml",
+        help="Path to YAML rec-agent scale co-design configuration.",
+    )
+    p_rec_scale.add_argument(
+        "--device", default=None, help="Override config device (auto/cuda/mps/cpu)."
+    )
+    p_rec_scale.add_argument("--no-plots", action="store_true", help="Skip PNG chart generation.")
+    p_rec_scale.add_argument(
+        "--root-dir", default=None, help="Output base directory (default: CWD)."
+    )
+    p_rec_scale.set_defaults(func=_cmd_bench_rec_scale)
 
     return parser
 

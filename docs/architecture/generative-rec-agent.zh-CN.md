@@ -1,7 +1,7 @@
 # 架构蓝图 RFC：端到端生成式推荐智能体（`rec_agent`）
 
-**状态**：已完成实现与实测基准验证（`antares_lab.rec_agent`）  
-**技术范式**：OneRec-V2 / OneRec-Think / SIDReasoner 风格统一生成式推荐 + GRPO 强化学习后训练 + 智能体工具调用与自反思  
+**状态**：已完成实现与百万级实测基准验证（`v0.4.0` · `antares_lab.rec_agent`）  
+**技术范式**：OneRec-V2 / OneRec-Think / ETEGRec / KDD-2026 STATIC 风格统一生成式推荐 + 百万级压缩 CSR/Bitset 前缀树 + 超长历史 `Sink-KIVI` 服务 + GRPO 后训练 + 智能体工具与自反思  
 **运行后端**：CUDA / MPS / CPU（`PyTorch >= 2.2`）
 
 ---
@@ -78,7 +78,11 @@ flowchart TD
 | 模块路径 | 核心类与接口 | 职责边界 |
 | :--- | :--- | :--- |
 | `rec_agent/rq_vae.py` | `RQVAE`, `ResidualQuantizerLayer`, `SemanticIDIndex`, `SemanticIDDiagnostics` | 多层残差向量量化、K-Means++ 初始化、EMA 与死码复活、唯一双射 SID `(c0, c1, c2, d)` 分配、前缀倒排查询与增量新商品注册（`register_new_item`）。 |
-| `rec_agent/trie.py` | `RecVocab`, `SemanticIDTrie`, `TrieConstrainedLogitsProcessor`, `constrained_beam_search`, `sample_constrained_group` | 分层互不重叠 SID 词表、支持 $O(1)$ 子树位掩码动态剪枝的前缀树、向量化 `-inf` logits 掩码、约束/无约束束搜索以及 GRPO 批量组采样。 |
+| `rec_agent/trie.py` | `RecVocab`, `SemanticIDTrie`, `SemanticTrieProtocol`, `TrieConstrainedLogitsProcessor`, `constrained_beam_search`, `sample_constrained_group` | 分层互不重叠 SID 词表、支持 $O(1)$ 子树位掩码动态剪枝的参考前缀树、与压缩 CSR Trie 共享协议、向量化 `-inf` logits 掩码、约束/无约束束搜索以及 GRPO 批量组采样。 |
+| `rec_agent/compressed_trie.py` | `CompressedSemanticIDTrie`, `CatalogBitset`, `CompressedTrieStats`, `estimate_pointer_trie_bytes` | **v0.4**：向量化 `np.lexsort` CSR + 顶层稠密查表 + 3 级分层 `uint64` `CatalogBitset`，支撑百万级 SID（100 万商品仅 `25.69 MiB`）与 $O(1)$ 免重建实时缺货/预算剪枝。 |
+| `rec_agent/etegrec.py` | `ETEGRecJointTrainer`, `JointAlignmentLoss`, `ETEGRecConfig`, `ETEGRecTrainConfig`, `ETEGRecRoundLog`, `build_capacity_bounded_sid_index` | **v0.4**：端到端 Tokenizer–Policy 联合对齐目标（$\mathcal{L}_{\text{SIA}}$ 序列-语义对称 KL + $\mathcal{L}_{\text{PSA}}$ 偏好-语义 InfoNCE + 码本均衡与死码复活），支持交替/联合双调度。 |
+| `rec_agent/kv_serving.py` | `RecTransformerKVCache`, `prefill_rec_kv_cache`, `kv_cached_decode_step`, `kv_cached_constrained_beam_search`, `resolve_rec_quantizer` | **v0.4**：`rec_agent × Sink-KIVI` 超长历史服务引擎，精准对齐 `<BOS>` 锚点 + 量化长期行为历史 + FP16 近期会话与 `<THINK>` 计划，并接通前缀共享约束束搜索。 |
+| `rec_agent/scale_benchmark.py` | `run_rec_agent_scale_benchmark`, `RecAgentScaleReport`, `render_rec_agent_scale_chart` | **v0.4**：三套件规模协同基准（Suite A 1K→1M CSR Trie、Suite B 超长历史 `Sink-KIVI` 延迟与保真、Suite C ETEGRec 交替/解耦/联合同算力消融）。 |
 | `rec_agent/model.py` | `GenerativeRecTransformer`, `RecModelConfig`, `build_session_prompt` | 基于 RMSNorm + 因果自注意力 + SwiGLU 的轻量 Decoder-only Transformer，提供 `compute_sft_loss` 与 GRPO 所需的 `evaluate_sequence_log_probs`。 |
 | `rec_agent/datasets.py` | `StructuredRecBenchmark`, `MovieLensAdapter`, `AmazonReviewsAdapter`, `RecDatasetSplit` | 零联网确定性多意图基准（512 商品、20% 冷启动留出、16% 缺货、时序兴趣迁移、预算与负反馈约束），以及 MovieLens / Amazon Reviews 本地文件适配器。 |
 | `rec_agent/rewards.py` | `RecRewardConfig`, `compute_rec_trajectory_rewards`, `ndcg_at_k`, `constraint_compliance_rate`, `cold_start_recall_at_k` | 可验证多目标 GRPO 轨迹奖励计算与六维离线评测指标体系。 |
@@ -111,7 +115,56 @@ flowchart TD
 
 ---
 
-## 4. 生产级延迟预算表（P99 ≤ 80 ms SLA）
+## 4. 百万级规模协同基准（`v0.4.0`）：CSR/Bitset Trie × 超长历史 `Sink-KIVI` × ETEGRec
+
+为突破小目录指针前缀树与短会话的瓶颈，`v0.4.0` 新增三大生产导向子系统（`compressed_trie.py`、`kv_serving.py`、`etegrec.py`）并交付一键可复现三套件规模协同基准（`antares-lab bench-rec-scale --config configs/rec_agent_scale_local.yaml`，实测结果归档于 `benchmarks/results/rec_agent_scale_local.json` 与 `docs/rec_agent_scale_codesign.png`，PyTorch `2.15.0`，`MPS Backend`，`float16`，`seed=42`，总耗时 `20.81s`）。
+
+![Antares Lab Rec-Agent 百万级规模协同基准四联图](../rec_agent_scale_codesign.png)
+
+### 4.1 套件 A · 百万级压缩 CSR/Bitset 前缀树缩放（`L = 4`，`K = 64`）
+
+借鉴 KDD 2026 STATIC（`arXiv:2602.22647`）思路，`CompressedSemanticIDTrie` 以向量化 `np.lexsort` 连续 CSR 数组、顶层稠密查表和按 DFS 先序排列的 3 级分层 `uint64` `CatalogBitset` 替代 Python 指针树，使任意子树天然映射至连续叶子区间 `[lo_u, hi_u)`：
+
+| 目录规模（唯一 SID） | CSR + Bitset (MiB) | 单商品字节 (B/item) | CSR 构建 (ms) | 5% 实时缺货切换 (ms) | 平均查询 (μs) | 完整/纯结构指针树 (MiB) | 显存压降（相对完整/纯结构） |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 1,000 | 0.072 | 75.95 | 0.41 | 0.07 | 9.44 | 1.106 / 0.832 | 15.3× / 11.5× |
+| 5,000 | 0.255 | 53.46 | 0.58 | 0.07 | 12.61 | 8.116 / 3.360 | 31.8× / 13.2× |
+| 10,000 | 0.455 | 47.70 | 0.79 | 0.09 | 13.59 | 22.545 / 6.066 | **49.6× / 13.3×**（构建快 43.8×） |
+| 50,000 | 2.001 | 41.96 | 2.89 | 0.30 | 16.24 | — | — |
+| 200,000 | 7.741 | 40.59 | 9.88 | 1.09 | 19.96 | — | — |
+| **1,000,000** | **25.689** | **26.94** | **43.50** | **5.61**（5 万商品） | **22.20** | — | 线性扩展至 10M+（约 260 MiB） |
+
+### 4.2 套件 B · 超长用户历史 `rec_agent × Sink-KIVI` 服务（`S = 256 → 2048`，`Beam = 12`，`16L × B = 32`）
+
+`RecTransformerKVCache` 将 `Sink-KIVI` 三段式结构精准映射到推荐 Prompt：序列头部 `<BOS>`/用户画像锚点（`num_sink_tokens=4`）与当前活跃会话及 `<THINK>...</THINK><REC>` 计划（`recent_window=32`）保持 FP16，中段超长历史采用真实 `uint8` 位打包（`G = 32`，Key 逐通道 + Value 逐 Token），配合单次 Prefill 前缀共享约束束搜索：
+
+| `S = 2048`（约 408 历史商品）服务方案 | 解码中位 / P95 (ms) | 相对无缓存加速 | 16L×B=32 KV (MiB) | KV 压缩（有效比特） | Logit 余弦 ↑ | 相对 L2 ↓ | Top-10 重合 ↑ | 合法 / 合规 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `Uncached Recompute (FP16)` | 125.00 / 190.84 | 1.00× | 511.75 | 1.00× (16.00) | — | — | — | 100% / 100% |
+| `FP16 Prefix KV + CSR Trie` | 18.33 / 25.44 | 6.82× | 511.75 | 1.00× (16.00) | 1.00000 | 0.00000 | 100.0% | 100% / 100% |
+| `Naive Per-Token 4-bit + CSR` | — | — | 159.92 | 3.20× (5.00) | 0.99999 | 0.00282 | 98.33% | 100% / 100% |
+| **`Sink-KIVI 4-bit + CSR (Ours)`** | **21.18 / 26.83** | **5.90×** | **166.18** | **3.08× (5.20)** | **1.00000** | **0.00097** | **98.33%** | **100% / 100%** |
+| `Naive Per-Token 2-bit + CSR` | — | — | 95.95 | 5.33× (3.00) | 0.99719 | 0.05607 | 92.50% | 100% / 100% |
+| **`Sink-KIVI 2-bit + CSR (Ours)`** | **21.67 / 27.37** | **5.77×** | **103.32** | **4.95× (3.23)** | **0.99996** | **0.00839** | **95.83%** | **100% / 100%** |
+
+> **保真度发现**：4-bit 下 `Sink-KIVI` 相对朴素逐 Token 量化将 Logit 相对 L2 误差压降 **2.9×**（`0.00097` vs. `0.00282`）；2-bit 下误差更是压降 **6.7×**（`0.00839` vs. `0.05607`），Top-10 束搜索重合度拉升 **`+3.3 pp`**（`95.83%` vs. `92.50%`），同时将并发服务 KV 显存压缩 **4.95×**（`511.8 → 103.3 MiB`）。
+
+### 4.3 套件 C · ETEGRec 端到端联合对齐 vs. 解耦 SFT（同算力 120 推荐步消融）
+
+借鉴 SIGIR 2025 ETEGRec（`arXiv:2409.05546`），`JointAlignmentLoss` 通过序列-语义对称 KL（$\mathcal{L}_{\text{SIA}}$）与偏好-语义 InfoNCE（$\mathcal{L}_{\text{PSA}}$）以及码本均衡/死码复活协同优化 `RQVAE` 与 `GenerativeRecTransformer`。在严格同算力 120 推荐更新步下（`512` 商品、`1,200` 训练 / `180` 测试会话、`5` 轮交替）：
+
+| 训练与服务配置 | NDCG@10 ↑ | Recall@10 ↑ | 冷启动 R@10 ↑ | 合法 SID / 合规 | 码本利用率 | SID 漂移率 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `Decoupled (Frozen RQ-VAE)` | 0.3451 | 0.2792 | 0.1829 | 1.0000 / 1.0000 | 87.5% | 0.0% |
+| `ETEGRec Alternating`（交替更新） | 0.3489 | 0.2870 | 0.1463 | 1.0000 / 1.0000 | 77.1% | 61.1% |
+| `ETEGRec Joint`（同步直连） | 0.3173 | 0.2532 | 0.1162 | 1.0000 / 1.0000 | 81.3% | 92.6% |
+| **`ETEGRec Alternating + Sink-KIVI 4-bit`** | **0.3497** | **0.2875** | **0.1481** | **1.0000 / 1.0000** | **77.1%** | **61.1%** |
+
+> **诚实工程洞察**：① **交替优化显著优于同步直连联合训练**（NDCG@10 `0.3489` vs. `0.3173`）：同步更新导致 SID 漂移率高达 `92.6%`（交替为 `61.1%`），迫使策略模型追逐剧烈漂移的词表目标；② **暖/冷启动权衡**：交替对齐提升整体 NDCG@10（`+0.38 pts`）与 Recall@10（`+0.78 pts`），但码本向暖启动行为簇倾斜使冷启动 R@10 略降（`0.1829 → 0.1463`），印证在线链路仍需保留 `cold_start_semantic_bridge` 与内容锚定正则；③ **量化服务零损落地**：将 ETEGRec 权重接入 `Sink-KIVI 4-bit` + `CompressedSemanticIDTrie` 实测 NDCG@10 达 **`0.3497`**，合法率与合规率保持 **100%**。
+
+---
+
+## 5. 生产级延迟预算表（P99 ≤ 80 ms SLA）
 
 下表将面向千万级 SKU 与 1B–3B 参数量生成式策略模型的**生产级 P99 ≤ 80 ms 延迟预算**与本地 `benchmarks/results/rec_agent_local.json` 实测分阶段延迟对照列出：
 
@@ -126,9 +179,9 @@ flowchart TD
 
 ---
 
-## 5. 深度工业落地工程手册
+## 6. 深度工业落地工程手册
 
-### 5.1 解决 RQ-VAE 码本坍塌与实时冷启动新商品入库
+### 6.1 解决 RQ-VAE 码本坍塌与实时冷启动新商品入库
 
 **典型故障模式**：朴素 VQ-VAE/RQ-VAE 在深层残差层级（$l \ge 1$）极易发生码本坍塌，超过 70% 的码字长期零命中，导致单桶冲突激增（`max_bucket_size > 100`）、粗到细语义层次失效。
 
@@ -143,22 +196,21 @@ flowchart TD
 
 ---
 
-### 5.2 将前缀树约束解码扩展至千万级（10M+）SKU
+### 6.2 将前缀树约束解码扩展至千万级（10M+）SKU
 
-本地研究可使用 Python 节点 + 任意精度位掩码轻松支撑万级商品，而生产级 **10M–100M SKU** 需采用紧凑内存结构与亚毫秒动态约束剪枝：
+`v0.4.0` 已在 `rec_agent/compressed_trie.py` 中将该蓝图落地为可验证代码（`CompressedSemanticIDTrie` + `CatalogBitset`）：
 
-1. **压缩 CSR / 双数组前缀树（Double-Array Trie）**：
-   - 对于 $L=4$ 层、每层码本 $K=256$（$256^3 = 16.7\text{M}$ 前缀槽位）的目录，采用三个连续数组存放于锁页内存或 GPU HBM：`row_ptr`（`uint32`）、`edge_token`（`uint16`）与 `child_node`（`uint32`）。
-   - 千万级商品（约 1,400 万内部+叶子节点）静态索引仅占 **`~180–260 MB`**，可全量常驻每张推理卡显存，避免解码步间跨机 RPC。
-2. **DFS 先序区间编号 + Roaring Bitmap 动态掩码**：
-   - 在内存中实时维护慢变维度的 **Roaring Bitmap**：在库位图 `B_in_stock`、价格档位图 `B_price_tier[t]`、地域可达位图 `B_region[r]` 与类目位图 `B_category[c]`。
-   - **核心工程技巧（DFS 先序连续区间索引）**：按前缀树深度优先（DFS）顺序为所有商品重新分配内部稠密编号后，任意层级的任意节点 $u$ 所涵盖的全部子树商品天然构成单一连续区间 `[lo_u, hi_u)`！
-   - 解码剪枝时，判断子节点 $u$ 下是否存在至少一个满足实时库存/预算/去重约束的商品，只需执行一次 $O(\log M)$ 的 Roaring Bitmap 区间非空检测 `bitmap.has_any_in_range(lo_u, hi_u)`，零位图拷贝、微秒级完成！
-3. **粗前缀分片路由**：仅当单业务目录突破 1 亿 SKU 时，再按顶层粗码 `c0` 横向分片；5,000 万以内 SKU 采用全量副本 + DFS 区间 Roaring 位图即可实现零网络跳数的单卡解码。
+1. **压缩 CSR + 顶层稠密查表（已实测 100 万 SID）**：
+   - 将第 0/1 层转移存入紧凑稠密表，深层以向量化 `np.lexsort` 构建连续 CSR 数组（`row_ptr`、`edge_token`、`child_node`）。
+   - **100 万唯一 4 层 SID 实测仅占 `25.69 MiB`（`26.94 B/item`）**，构建耗时 `43.5 ms`；线性外推 1,000 万 SKU 仅约 **`250–270 MiB`**，可全量常驻单卡推理显存/内存。
+2. **DFS 先序区间索引 + 3 级分层 `uint64` 位图（无缝衔接 Roaring Bitmap）**：
+   - 按 DFS 先序重编叶子 ID，使任意子树 $u$ 映射为连续区间 `[lo_u, hi_u)`。
+   - `CatalogBitset` 维护 3 级 `uint64` 摘要（叶子 → 64 叶子摘要 → 4,096 叶子超级摘要），$O(1)$ 位运算完成 `any_in_range(lo_u, hi_u)` 且零位图拷贝；**5 万商品实时缺货切换仅耗时 `5.61 ms`**（免重建 Trie）。超千万级规模可直接将同一区间接口替换至 Roaring Bitmap。
+3. **粗前缀分片路由**：仅当单业务目录突破 1 亿 SKU 时，再按顶层粗码 `c0` 横向分片；5,000 万以内 SKU 采用全量副本 + DFS 区间位图即可实现零网络跳数的单卡解码。
 
 ---
 
-### 5.3 防范 GRPO 奖励作弊（Reward Hacking）与强化学习稳定性治理
+### 6.3 防范 GRPO 奖励作弊（Reward Hacking）与强化学习稳定性治理
 
 将 RL 引入生成式推荐若缺乏护栏，极易出现策略坍塌或指标刷分：
 
@@ -176,18 +228,18 @@ flowchart TD
 
 ---
 
-### 5.4 与 Track 1（`Sink-KIVI` KV 量化）联动：超长用户行为序列服务
+### 6.4 与 Track 1（`Sink-KIVI` KV 量化）联动：超长用户行为序列服务
 
-在真实内容/电商平台上，活跃用户往往积累了 **$10^4$ 至 $10^5$ 条终身历史行为**（按每商品 4 个 SID Token 计，上下文高达 $40\text{K}$–$400\text{K}$ Tokens）。推理时 KV-Cache 显存瓶颈与 Antares Lab Track 1（`antares_lab.generative.kv_quant`）完美契合：
+在真实内容/电商平台上，活跃用户往往积累了 **$10^4$ 至 $10^5$ 条终身历史行为**（按每商品 4 个 SID Token 计，上下文高达 $40\text{K}$–$400\text{K}$ Tokens）。`v0.4.0` 已在 `rec_agent/kv_serving.py` 中端到端打通该协同链路（`RecTransformerKVCache` + `kv_cached_constrained_beam_search`）：
 
-- **Attention Sink + 近期活跃窗口高精度保留**：推荐序列中的注意力权重同样高度集中于（a）序列头部用户静态画像/锚点 Token（`sink_tokens`）以及（b）当前会话近期交互窗口（`recent_window`，例如最近 64–128 次交互）。
-- **中段历史行为非对称低比特量化（`Sink-KIVI`）**：将头部 Sink 与近期窗口保留在 FP16/BF16，对中段长期历史行为（数周至数月前）采用 Key 逐通道 + Value 逐 Token 的非对称 INT4/INT2 量化：
-  - **显存收益**：将 32K Token 级用户历史 KV-Cache 显存占用压缩 **4×–6×**，在同等显卡显存下将在线并发 Batch Size 提升 4 倍。
-  - **分级前缀 KV 缓存**：按 `user_id` 持久化量化后的历史 KV 页（`prefix_kv_cache`），单次实时推荐只需增量 Prefill 最新 1–3 次点击 + `<THINK>` 规划 Token + 4 步约束解码，将超长序列推理稳稳锁在 80 ms 以内。
+- **Attention Sink + 近期活跃窗口高精度保留**：序列头部 `<BOS>`/用户静态锚点（`num_sink_tokens=4`）与当前活跃会话及 `<THINK>...</THINK><REC>` 规划（`recent_window=32..128`）严格保留在 FP16/BF16。
+- **中段历史行为非对称低比特量化（`Sink-KIVI`）**：中段长期历史采用 Key 逐通道 + Value 逐 Token 的真实 `uint8` 位打包 INT4/INT2 量化：
+  - **本地实测收益（`S = 2048`，16L×B=32 口径）**：`Sink-KIVI 4-bit + CSR` 实现 **`5.90×` 解码加速**（`125.0 → 21.2 ms`）与 **`3.08×` KV 显存压缩**（`511.8 → 166.2 MiB`），Logit 余弦 `1.0000` / Rel L2 `0.00097` / Top-10 重合 `98.3%`；`Sink-KIVI 2-bit + CSR` 实现 **`4.95×` KV 压缩**（`103.3 MiB`）且误差较朴素 2-bit 降 **6.7×**。
+  - **分级前缀 KV 缓存与 GPU 扩展**：按 `user_id` 持久化量化历史 KV 页，单次请求仅增量 Prefill 最新点击 + `<THINK>` 规划 + 4 步约束解码。500 万商品 CSR Trie 与 `S = 4096` 24 层 GPU 压测配置见 `configs/rec_agent_scale_cuda.yaml` 与 `benchmarks/cloud_gpu/run_rec_agent_scale_h100.sh`。
 
 ---
 
-### 5.5 在线 A/B 评测与生产安全护栏
+### 6.5 在线 A/B 评测与生产安全护栏
 
 任何 `rec_agent` 新模型从离线回放推向全量线上流量前，必须通过以下实验与熔断护栏：
 

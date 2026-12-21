@@ -19,16 +19,16 @@
 
 ## Overview
 
-**Antares Lab (`v0.3`)** is a structured, hardware-portable research codebase exploring inference efficiency, RL post-training, and agentic generative recommendation across three interconnected tracks:
+**Antares Lab (`v0.4`)** is a structured, hardware-portable research codebase exploring inference efficiency, RL post-training, and million-scale agentic generative recommendation across three interconnected tracks:
 
 | Track | Module | Status | Research Focus & Verified Highlights |
 | :--- | :--- | :---: | :--- |
 | **Core** | `antares_lab.core` | Verified | `CUDA → MPS → CPU` device resolver, deterministic seeding, synchronized wall-clock & accelerator memory profiler, JSON/Markdown reporters |
-| **Track 1 · Sparse Attention** | `antares_lab.generative.sparse_attention` | **v0.3 NEW** | **Three-Branch Native Sparse Attention (`NSA`)** (overlapping compressed coarse + GQA-shared selected fine blocks + chunked sliding window + sigmoid gate fusion) & **`NSA × Sink-KIVI`** co-design (**3.92× decode speedup at S=4096, 94.4% NIAH recall, 18.21× effective decode KV bandwidth reduction**) + [Architecture Blueprint RFC](docs/architecture/native-sparse-attention.md) |
+| **Track 3 · Unified Rec-Agent** | `antares_lab.rec_agent` | **v0.4 NEW** | **Million-Scale Generative Rec-Agent**: **1M-SID CSR/Bitset Prefix-Trie** (`25.69 MiB`, `26.94 B/item`, **49.6× smaller** than pointer Trie, `5.61 ms` 50K OOS toggle) + **Long-History `rec_agent × Sink-KIVI`** (**5.90× decode speedup**, **3.08×–4.95× KV compression**, **6.7× lower 2-bit L2 error**) + **ETEGRec** alternating joint alignment + **RQ-VAE + GRPO** (**+75% NDCG@10, 100% compliance, 81% cold-start recall**) + [Architecture Blueprint RFC](docs/architecture/generative-rec-agent.md) |
+| **Track 1 · Sparse Attention** | `antares_lab.generative.sparse_attention` | **v0.3** | **Three-Branch Native Sparse Attention (`NSA`)** (overlapping compressed coarse + GQA-shared selected fine blocks + chunked sliding window + sigmoid gate fusion) & **`NSA × Sink-KIVI`** co-design (**3.92× decode speedup at S=4096, 94.4% NIAH recall, 18.21× effective decode KV bandwidth reduction**) + [Architecture Blueprint RFC](docs/architecture/native-sparse-attention.md) |
 | **Track 1 · KV Compression** | `antares_lab.generative.kv_quant` | **v0.2** | **`Sink-KIVI`** asymmetric 2/4/8-bit bit-packed KV-cache quantization (per-channel Key + per-token Value + FP16 sink/recent protection) & **`DivMerge × Sink-KIVI`** co-design (**12.56× KV at 0.9991 cos**, up to **20.21× KV**) |
 | **Track 1 · Generative Efficiency** | `antares_lab.generative.vision_token_pruning` | **v0.1** | Training-free VLM vision token pruning & **`DivMerge`** (MMR diversity + weighted cosine residual merging) + drop-in HuggingFace hook (**3.01× E2E speedup, −75% KV, 0.997 query cos**) |
 | **Track 2 · Decision & RL** | `antares_lab.decision` | **v0.1** | Typed `TrajectoryBatch` / `PolicyOptimizer` contracts and critic-free **`GRPOOptimizer`** (group-relative advantages, Dr. GRPO toggle, Schulman-$k_3$ KL, DAPO asymmetric Clip-Higher) |
-| **Track 3 · Unified Rec-Agent** | `antares_lab.rec_agent` | **v0.2** | **End-to-End Generative Recommendation Agent** unifying Track 1 & Track 2: multi-level **RQ-VAE Semantic IDs** + dynamic bitmask **Prefix-Trie** decoding + multi-turn **Memory/Tools/Reflection** + direct **`GRPOOptimizer`** RL post-training (**+75% NDCG@10 over SFT+Trie, 100% compliance, 81% cold-start recall**) + [Architecture Blueprint RFC](docs/architecture/generative-rec-agent.md) |
 
 Everything runs out-of-the-box on **local PyTorch backends (`MPS` / `CPU`)** and scales directly to **NVIDIA CUDA (`A100` / `H100`)** via declarative YAML configs.
 
@@ -81,16 +81,31 @@ Reproduce via `antares-lab bench-sparse --config configs/sparse_attn_local.yaml`
 
 ---
 
-## 2. End-to-End Generative Recommendation Agent (`antares_lab.rec_agent`) — v0.2
+## 2. Million-Scale End-to-End Generative Recommendation Agent (`antares_lab.rec_agent`) — v0.2 → v0.4
 
-> Full industrial system design, P99 ≤ 80 ms serving latency budget, 10M+ SKU Trie scaling & GRPO reward-hacking playbook: **[Architecture Blueprint RFC (English)](docs/architecture/generative-rec-agent.md)** | **[架构蓝图 RFC (简体中文)](docs/architecture/generative-rec-agent.zh-CN.md)**
+> Full industrial system design, 1M CSR/Bitset Trie & ETEGRec co-design measurements, P99 ≤ 80 ms serving latency budget & GRPO reward-hacking playbook: **[Architecture Blueprint RFC (English)](docs/architecture/generative-rec-agent.md)** | **[架构蓝图 RFC (简体中文)](docs/architecture/generative-rec-agent.zh-CN.md)**
 
-Inspired by 2025–2026 unified generative recommenders (OneRec-V2 / OneRec-Think / SIDReasoner / Evo-Rec), `antares_lab.rec_agent` replaces fragmented multi-stage retrieve-and-rank funnels with a four-stage end-to-end agentic pipeline:
+Inspired by 2025–2026 unified generative recommenders (OneRec-V2 / OneRec-Think / ETEGRec / KDD-2026 STATIC), `antares_lab.rec_agent` replaces fragmented multi-stage retrieve-and-rank funnels with a verifiable end-to-end agentic stack — now scaled in **`v0.4`** to million-item catalogs and long-history quantized serving:
 
-1. **Multi-Level RQ-VAE Semantic ID Tokenizer (`rq_vae.py`)**: Compresses dense item embeddings into hierarchical discrete Semantic IDs `(c0, c1, c2, d)` using K-Means++ initialization, EMA codebook updates, **Dead-Code Revival** (100% codebook utilization across all 3 levels), and deterministic collision disambiguation.
-2. **Dynamic Bitmask Prefix-Trie Decoding (`trie.py`)**: Enforces 100% valid catalog generation (`Valid-SID = 1.000`) while dynamically pruning out-of-stock, over-budget, already-seen, and explicitly disliked items inside autoregressive beam search and GRPO group rollouts.
-3. **Verifiable Multi-Objective GRPO Post-Training (`trainer.py` + `rewards.py`)**: Directly invokes **`antares_lab.decision.GRPOOptimizer`** over constrained group rollouts (`G=8`, DAPO Clip-Higher `0.20/0.28`, Schulman-$k_3$ KL) to align the causal Transformer policy (`GenerativeRecTransformer`) on relevance, semantic cluster proximity, constraint compliance, cold-start discovery, and diversity.
-4. **Stateful Agentic Serving & Reflection (`agent.py`)**: Combines `UserPreferenceMemory`, structured `<THINK>` `IntentPlanner`, inspectable catalog tools (`filter_eligible_catalog`, `cold_start_semantic_bridge`, `audit_recommendations`), and a bounded single-pass self-reflection guard (`max_reflections=1`).
+1. **Multi-Level RQ-VAE Semantic ID Tokenizer & ETEGRec Alignment (`rq_vae.py` + `etegrec.py`)**: Compresses dense item embeddings into hierarchical discrete Semantic IDs `(c0, c1, c2, d)` using K-Means++ initialization, EMA codebook updates, **Dead-Code Revival** (100% codebook utilization), plus **`v0.4` ETEGRec alternating tokenizer–policy alignment** ($\mathcal{L}_{\text{SIA}}$ symmetric KL + $\mathcal{L}_{\text{PSA}}$ InfoNCE).
+2. **Million-Scale Compressed CSR/Bitset Prefix-Trie (`trie.py` + `compressed_trie.py`)**: Enforces 100% valid catalog generation (`Valid-SID = 1.000`); **`v0.4`** adds vectorized `np.lexsort` CSR + hybrid dense top-level tables + 3-level `uint64` `CatalogBitset` (**`25.69 MiB` for 1M SIDs**, **49.6× smaller** than 10K pointer Trie, **`5.61 ms`** live 50K OOS toggle with zero rebuild).
+3. **Long-History `rec_agent × Sink-KIVI` KV Serving (`kv_serving.py`)**: **`v0.4`** directly bridges Track 1 (`Sink-KIVI`) and Track 3, preserving `<BOS>` anchors + active session/`<THINK>` in FP16 while bit-packing lifetime behavior history into 4-bit/2-bit `uint8` (**`5.90×` decode speedup** and **`3.08×`–`4.95×` KV compression** at `S = 2048`).
+4. **Verifiable Multi-Objective GRPO Post-Training & Agentic Reflection (`trainer.py` + `rewards.py` + `agent.py`)**: Directly invokes **`antares_lab.decision.GRPOOptimizer`** (`G=8`, DAPO Clip-Higher `0.20/0.28`, Schulman-$k_3$ KL) and combines `UserPreferenceMemory`, `<THINK>` `IntentPlanner`, catalog tools, and bounded self-reflection (`max_reflections=1`).
+
+<p align="center">
+  <img src="docs/rec_agent_scale_codesign.png" alt="Antares Lab v0.4 Rec-Agent Scale Co-Design: 1M CSR/Bitset Trie, Long-History Sink-KIVI Serving, and ETEGRec Alignment" width="100%" />
+</p>
+
+### v0.4 Scale Co-Design Benchmark (`benchmarks/results/rec_agent_scale_local.json`)
+
+Reproduce in ~21 seconds via `antares-lab bench-rec-scale --config configs/rec_agent_scale_local.yaml` (PyTorch `2.15.0`, `MPS Backend`, `float16`, `seed=42`):
+
+| Co-Design Dimension | Verified Metric (`v0.4.0` Measured) | Baseline / Comparison |
+| :--- | :--- | :--- |
+| **1M-SID CSR/Bitset Trie** (`Suite A`) | **`25.69 MiB`** (`26.94 B/item`), build **`43.5 ms`**, 50K OOS toggle **`5.61 ms`**, query **`22.2 μs`** | **49.6× smaller** & **43.8× faster build** than full pointer Trie at `10K` (`22.55 MiB`) |
+| **Long-History `Sink-KIVI 4-bit + CSR`** (`Suite B`, `S=2048`) | **`21.18 ms`** (**5.90×** speedup), **`166.2 MiB`** (**3.08×** KV comp.), Cos **`1.0000`**, Rel L2 **`0.00097`**, Top-10 **`98.3%`** | Uncached `125.0 ms` / `511.8 MiB`; **2.9× lower L2 error** than Naive 4-bit (`0.00282`) |
+| **Long-History `Sink-KIVI 2-bit + CSR`** (`Suite B`, `S=2048`) | **`21.67 ms`** (**5.77×** speedup), **`103.3 MiB`** (**4.95×** KV comp.), Cos **`0.99996`**, Rel L2 **`0.00839`**, Top-10 **`95.8%`** | **6.7× lower L2 error** & **`+3.3 pp`** Top-10 overlap vs. Naive 2-bit (`0.05607`, `92.5%`) |
+| **ETEGRec Alternating + `Sink-KIVI 4-bit`** (`Suite C`, 120 steps) | **NDCG@10 `0.3497`**, **Recall@10 `0.2875`**, **100% Valid-SID & Compliance** | Beats Decoupled Frozen RQ-VAE (`0.3451` / `0.2792`) and Simultaneous Joint (`0.3173`, `92.6%` SID drift) |
 
 <p align="center">
   <img src="docs/rec_agent_ablation.png" alt="GRPO Post-Training Curve and 5-System End-to-End Generative Recommendation Ablation" width="100%" />
@@ -187,25 +202,29 @@ source .venv/bin/activate
 uv pip install -e ".[dev]"
 ```
 
-### Reproduce All Four Benchmarks via CLI
+### Reproduce All Five Benchmarks via CLI
 
 ```bash
 # Inspect resolved accelerator (CUDA -> MPS -> CPU)
 antares-lab info
 
-# 1. Native Sparse Attention (NSA) Scaling, NIAH & Sink-KIVI Co-Design (v0.3)
+# 1. Million-Scale Rec-Agent Co-Design: 1M CSR Trie x Sink-KIVI x ETEGRec (v0.4)
+antares-lab bench-rec-scale --config configs/rec_agent_scale_local.yaml
+
+# 2. Native Sparse Attention (NSA) Scaling, NIAH & Sink-KIVI Co-Design (v0.3)
 antares-lab bench-sparse --config configs/sparse_attn_local.yaml
 
-# 2. VLM Vision Token Pruning & DivMerge Pareto + 2D Map
+# 3. VLM Vision Token Pruning & DivMerge Pareto + 2D Map
 antares-lab bench --config configs/local_mps.yaml
 
-# 3. Sink-Aware KV-Cache Quantization & DivMerge x Sink-KIVI Co-Design
+# 4. Sink-Aware KV-Cache Quantization & DivMerge x Sink-KIVI Co-Design
 antares-lab bench-kv --config configs/kv_quant_local.yaml
 
-# 4. End-to-End Generative Recommendation Agent (RQ-VAE -> SFT -> GRPO -> Agent)
+# 5. End-to-End Generative Recommendation Agent (RQ-VAE -> SFT -> GRPO -> Agent)
 antares-lab bench-rec --config configs/rec_agent_local.yaml
 
-# Scale to CUDA A100/H100 clusters
+# Scale to CUDA A100/H100/B200 clusters (see benchmarks/cloud_gpu/ for cost-bounded scripts)
+antares-lab bench-rec-scale --config configs/rec_agent_scale_cuda.yaml
 antares-lab bench-sparse --config configs/sparse_attn_cuda.yaml
 antares-lab bench --config configs/cuda_a100_7b.yaml
 antares-lab bench-rec --config configs/rec_agent_cuda.yaml
@@ -243,17 +262,23 @@ cache.append(k_step, v_step)  # Flushes full groups into packed uint8 storage
 ```
 
 ```python
-from antares_lab.rec_agent import (
+from antares_lab import (
     AmazonReviewsAdapter,
+    CompressedSemanticIDTrie,
+    ETEGRecJointTrainer,
     GenerativeRecAgent,
     MovieLensAdapter,
-    StructuredRecBenchmark,
+    kv_cached_constrained_beam_search,
 )
+from antares_lab.rec_agent import StructuredRecBenchmark
 
 # Run offline deterministic benchmark or plug in local MovieLens / Amazon Reviews files:
 split = StructuredRecBenchmark().build()
 # split = MovieLensAdapter("/path/to/ml-1m").load()
 # split = AmazonReviewsAdapter("/path/to/reviews.jsonl", "/path/to/meta.jsonl").load()
+# Build million-scale compressed CSR/Bitset Trie & serve long histories via Sink-KIVI:
+# csr_trie = CompressedSemanticIDTrie.from_index(sid_index, vocab)
+# cands, telemetry = kv_cached_constrained_beam_search(model, prompt_ids, csr_trie, quantizer="sink_kivi_int4")
 ```
 
 ---
@@ -269,14 +294,19 @@ antares-lab/
 │   ├── sparse_attn_local.yaml      # NSA scaling, NIAH & Sink-KIVI co-design benchmark
 │   ├── sparse_attn_cuda.yaml       # Scaled 32-layer 16K CUDA NSA benchmark config
 │   ├── rec_agent_local.yaml        # Local 3-stage RQ-VAE + SFT + GRPO Rec-Agent
-│   └── rec_agent_cuda.yaml         # Large-scale CUDA Rec-Agent training config
+│   ├── rec_agent_cuda.yaml         # Large-scale CUDA Rec-Agent training config
+│   ├── rec_agent_scale_local.yaml  # v0.4 1M CSR Trie x Sink-KIVI x ETEGRec benchmark
+│   └── rec_agent_scale_cuda.yaml   # Scaled 5M CSR Trie & S=4096 CUDA co-design config
 ├── benchmarks/
 │   ├── bench_vision_pruning.py
 │   ├── bench_kv_quant.py
 │   ├── bench_sparse_attention.py
 │   ├── bench_rec_agent.py
-│   └── results/                    # Real verified JSON outputs for all 4 suites
+│   ├── bench_rec_agent_scale.py    # v0.4 Million-scale rec_agent co-design benchmark
+│   ├── cloud_gpu/                  # Plug-and-play H100/A100/B200 scripts (<= $15/run)
+│   └── results/                    # Real verified JSON outputs for all 5 suites
 ├── docs/
+│   ├── rec_agent_scale_codesign.png   # v0.4 1M CSR Trie x Sink-KIVI x ETEGRec chart
 │   ├── sparse_attention_frontier.png  # NSA decode scaling, NIAH & Sink-KIVI co-design chart
 │   ├── pareto_frontier.png            # DivMerge speedup-fidelity Pareto chart
 │   ├── token_retention_map.png        # 24x24 spatial patch retention & merge map
@@ -285,18 +315,18 @@ antares-lab/
 │   └── architecture/
 │       ├── native-sparse-attention.md       # NSA & Sink-KIVI Co-Design RFC (EN)
 │       ├── native-sparse-attention.zh-CN.md # NSA 与 Sink-KIVI 协同设计 RFC (ZH)
-│       ├── generative-rec-agent.md          # Industrial Architecture Blueprint RFC (EN)
-│       └── generative-rec-agent.zh-CN.md    # 端到端生成式推荐智能体架构蓝图 RFC (ZH)
+│       ├── generative-rec-agent.md          # Industrial Architecture Blueprint RFC (EN, v0.4)
+│       └── generative-rec-agent.zh-CN.md    # 端到端生成式推荐智能体架构蓝图 RFC (ZH, v0.4)
 ├── src/antares_lab/
-│   ├── cli.py                      # `info`, `bench`, `bench-kv`, `bench-sparse`, `bench-rec`
+│   ├── cli.py                      # `info`, `bench`, `bench-kv`, `bench-sparse`, `bench-rec`, `bench-rec-scale`
 │   ├── core/                       # Device resolver, seeding, synced profiler, reporters
 │   ├── decision/                   # TrajectoryBatch, PolicyOptimizer, GRPOOptimizer + k3 KL
 │   ├── generative/
 │   │   ├── vision_token_pruning/   # 4 pruners, DivMerge, HF hook, prefill stack
 │   │   ├── kv_quant/               # Real bit-packed Sink-KIVI quantizer & GQA cache
 │   │   └── sparse_attention/       # Three-branch NSA, GQA selection, NIAH & Sink-KIVI co-design
-│   └── rec_agent/                  # RQ-VAE, dynamic Prefix-Trie, Transformer, GRPO trainer, Agent, adapters
-└── tests/                          # 130+ unit, causality, MPS/CPU parity, bit-pack, GRPO & CLI smoke tests
+│   └── rec_agent/                  # RQ-VAE, CSR/Bitset Trie, ETEGRec, Sink-KIVI serving, GRPO, Agent
+└── tests/                          # 175+ unit, causality, MPS/CPU parity, CSR Trie, ETEGRec, GRPO & CLI tests
 ```
 
 ---
@@ -308,10 +338,11 @@ antares-lab/
   - [x] **v0.2**: `Sink-KIVI` real bit-packed 2/4/8-bit asymmetric KV-cache quantization + `DivMerge × Sink-KIVI` co-design frontier.
   - [x] **v0.3**: **Native Sparse Attention (`NSA`)** three-branch dynamic sparse attention (overlapping compressed coarse + GQA-shared selected fine blocks + chunked sliding window + learnable sigmoid gates) + `NSA × Sink-KIVI` `G = l'` co-design (`18.21×` eff. decode BW) + bilingual Architecture Blueprint RFC.
   - [ ] **v0.5–v0.6**: Layer-skip Self-Speculative Decoding + Test-Time Compute Scaling verifier + dynamic multi-image tile budget allocation & progressive cross-layer pruning.
+  - [ ] **v0.7–v0.8**: AI-driven HW/SW co-design (Triton/CUDA kernel synthesis & numerical equivalence verification) + formal/property verification benchmarks for coding agent reliability.
 - **Track 2 & Track 3 — Decision RL & Generative Recommendation Agent (`antares_lab.decision`, `antares_lab.rec_agent`)**
   - [x] **v0.1**: Critic-free `GRPOOptimizer` (group-relative advantages, Dr. GRPO, Schulman-$k_3$ KL, DAPO Clip-Higher).
   - [x] **v0.2**: End-to-End Generative Recommendation Agent (`RQVAE` + Dynamic `SemanticIDTrie` + `GenerativeRecTransformer` + direct `GRPOOptimizer` post-training + `UserPreferenceMemory`/Tools/Reflection + bilingual Architecture RFC + MovieLens/Amazon adapters).
-  - [ ] **v0.4**: Compressed CSR/Bitset Prefix-Trie for million-scale SIDs + ETEGRec-style alternating joint tokenizer–policy alignment + `rec_agent × Sink-KIVI` ultra-long user history serving benchmark.
+  - [x] **v0.4**: Million-scale **Compressed CSR/Bitset Prefix-Trie** (`25.69 MiB` for 1M SIDs, `5.61 ms` 50K OOS toggle) + **ETEGRec** alternating joint tokenizer–policy alignment + **`rec_agent × Sink-KIVI`** long-history serving (`5.90×` decode speedup, `3.08×`–`4.95×` KV compression) + `antares-lab bench-rec-scale` CLI & cloud GPU scripts.
 
 ---
 

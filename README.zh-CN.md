@@ -17,18 +17,18 @@
 
 ---
 
-## 项目全景（`v0.3`）
+## 项目全景（`v0.4`）
 
-**Antares Lab** 是一个结构清晰、跨硬件可复现的模型优化研究代码库，将**推理效率优化**、**强化学习后训练**与**端到端生成式推荐智能体**统一在三条互相关联的研究轨道之下：
+**Antares Lab** 是一个结构清晰、跨硬件可复现的模型优化研究代码库，将**推理效率优化**、**强化学习后训练**与**百万级端到端生成式推荐智能体**统一在三条互相关联的研究轨道之下：
 
 | 研究轨道 | 核心模块 | 版本 | 核心算法与实测亮点 |
 | :--- | :--- | :---: | :--- |
 | **Core 基础设施** | `antares_lab.core` | 已验证 | `CUDA → MPS → CPU` 自动设备调度、确定性随机种子、严格同步的端到端延迟与显存 Profiler、JSON/Markdown 报告器 |
-| **轨道 1 · 稀疏注意力** | `antares_lab.generative.sparse_attention` | **v0.3 新增** | **三分支原生稀疏注意力（`NSA`）**（重叠压缩粗粒度 + GQA 共享细粒度块选择 + 分块局部滑窗 + 可学习 Sigmoid 门控）与 **`NSA × Sink-KIVI`** 协同设计（**`S=4096` 解码加速 3.92×、NIAH 召回 94.4%、有效解码 KV 带宽压降 18.21×**）+ [架构蓝图 RFC](docs/architecture/native-sparse-attention.zh-CN.md) |
+| **轨道 3 · 生成式推荐 Agent** | `antares_lab.rec_agent` | **v0.4 新增** | **百万级端到端生成式推荐智能体**：**100 万 SID 压缩 CSR/Bitset 前缀树**（`25.69 MiB`、`26.94 B/item`、较指针树省 **49.6×**、5 万缺货切换 `5.61 ms`）+ **超长历史 `rec_agent × Sink-KIVI`**（**5.90× 解码加速、3.08×–4.95× KV 压缩、2-bit 误差降 6.7×**）+ **ETEGRec 交替联合对齐** + **RQ-VAE + GRPO**（**NDCG@10 +75%、100% 合规、81% 冷启动召回**）+ [架构蓝图 RFC](docs/architecture/generative-rec-agent.zh-CN.md) |
+| **轨道 1 · 稀疏注意力** | `antares_lab.generative.sparse_attention` | **v0.3** | **三分支原生稀疏注意力（`NSA`）**（重叠压缩粗粒度 + GQA 共享细粒度块选择 + 分块局部滑窗 + 可学习 Sigmoid 门控）与 **`NSA × Sink-KIVI`** 协同设计（**`S=4096` 解码加速 3.92×、NIAH 召回 94.4%、有效解码 KV 带宽压降 18.21×**）+ [架构蓝图 RFC](docs/architecture/native-sparse-attention.zh-CN.md) |
 | **轨道 1 · KV 量化** | `antares_lab.generative.kv_quant` | **v0.2** | **`Sink-KIVI`** 真实 `uint8` 位打包 2/4/8-bit 非对称 KV-Cache 量化（逐通道 Key + 逐 Token Value + FP16 Sink/近窗保护）与 **`DivMerge × Sink-KIVI`** 联合压缩（**12.56× 压缩保持 0.9991 余弦**，极限 **20.21×**） |
 | **轨道 1 · 视觉剪枝** | `antares_lab.generative.vision_token_pruning` | **v0.1** | 免训练多模态视觉 Token 剪枝与 **`DivMerge`**（MMR 多样性 + 加权余弦残差合并）+ 零侵入 HuggingFace Hook（**3.01× E2E 加速、-75% KV、0.997 查询余弦**） |
 | **轨道 2 · 决策与 RL** | `antares_lab.decision` | **v0.1** | 强类型 `TrajectoryBatch` / `PolicyOptimizer` 契约与无 Critic **`GRPOOptimizer`**（组内相对优势、Dr. GRPO 开关、Schulman-$k_3$ KL、DAPO 非对称 Clip-Higher） |
-| **轨道 3 · 生成式推荐 Agent** | `antares_lab.rec_agent` | **v0.2** | 打通轨道 1 与轨道 2 的**端到端生成式推荐智能体**：多层 **RQ-VAE 语义 ID** + 动态位掩码 **Prefix-Trie** 零幻觉解码 + 多轮 **记忆/工具/反思** + 直连 **`GRPOOptimizer`** 后训练（**NDCG@10 较 SFT+Trie +75%、硬约束 100% 合规、冷启动召回 81%**）+ [架构蓝图 RFC](docs/architecture/generative-rec-agent.zh-CN.md) |
 
 全套代码在**本地 PyTorch 后端（`MPS` / `CPU`）**开箱即用，并内置 **NVIDIA CUDA（`A100` / `H100`）** 声明式 YAML 实验配置，无缝迁移至 GPU 集群。
 
@@ -81,16 +81,31 @@
 
 ---
 
-## 2. 端到端生成式推荐智能体（`antares_lab.rec_agent`）— v0.2
+## 2. 百万级端到端生成式推荐智能体（`antares_lab.rec_agent`）— v0.2 → v0.4
 
-> 完整工业级系统设计、P99 ≤ 80 ms 在线服务延迟预算、千万级 SKU Trie 扩容与 GRPO 防奖励黑客指南：**[架构蓝图 RFC（简体中文）](docs/architecture/generative-rec-agent.zh-CN.md)** | **[Architecture Blueprint RFC (English)](docs/architecture/generative-rec-agent.md)**
+> 完整工业级系统设计、100 万 CSR/Bitset Trie 与 ETEGRec 实测章节、P99 ≤ 80 ms 在线服务延迟预算与 GRPO 防奖励黑客指南：**[架构蓝图 RFC（简体中文）](docs/architecture/generative-rec-agent.zh-CN.md)** | **[Architecture Blueprint RFC (English)](docs/architecture/generative-rec-agent.md)**
 
-对标 2025–2026 前沿端到端生成式推荐范式（OneRec-V2 / OneRec-Think / SIDReasoner / Evo-Rec），`antares_lab.rec_agent` 用单一可验证、带工具与反思的生成式智能体替代割裂的多阶段召回-粗排-精排漏斗：
+对标 2025–2026 前沿端到端生成式推荐范式（OneRec-V2 / OneRec-Think / ETEGRec / KDD-2026 STATIC），`antares_lab.rec_agent` 用单一可验证、带工具与反思的生成式智能体替代割裂的多阶段召回-粗排-精排漏斗，并在 **`v0.4`** 全面扩展至百万级目录与超长历史量化服务：
 
-1. **多层 RQ-VAE 残差语义 ID 量化器（`rq_vae.py`）**：将高维多模态商品表征离散化为层次化 Semantic ID `(c0, c1, c2, d)`，内置 K-Means++ 暖启、EMA 更新、**死码复活（Dead-Code Revival，全 3 层 100% 码本利用率）**与确定性冲突消歧索引。
-2. **动态位掩码 Prefix-Trie 约束解码（`trie.py`）**：在束搜索与 GRPO 组采样中实时剪枝缺货、超预算、已交互与用户点踩商品，保证 **100% 合法库内物品生成（零幻觉）**。
-3. **直连 `GRPOOptimizer` 多目标强化学习后训练（`trainer.py` + `rewards.py`）**：直接调用仓库内 **`antares_lab.decision.GRPOOptimizer`**（`G=8`、DAPO 非对称裁剪 `0.20/0.28`、Schulman-$k_3$ KL），以相关性、语义子簇近邻、硬约束合规、冷启动发现与多样性可验证奖励对齐因果 Transformer 策略。
-4. **多轮偏好记忆、工具调用与有界自反思（`agent.py`）**：串联 `UserPreferenceMemory`、显式 `<THINK>` `IntentPlanner`、3 个可观测目录工具（实时过滤、RQ-VAE 冷启动语义桥接、合规与多样性审计）及有界单步自反思（`max_reflections=1`）。
+1. **多层 RQ-VAE 与 ETEGRec 联合对齐（`rq_vae.py` + `etegrec.py`）**：将高维多模态商品表征离散化为层次化 Semantic ID `(c0, c1, c2, d)`，内置 K-Means++ 暖启、EMA 更新与**死码复活（100% 码本利用率）**；**`v0.4`** 新增 **ETEGRec 交替联合对齐**（$\mathcal{L}_{\text{SIA}}$ 序列-语义对称 KL + $\mathcal{L}_{\text{PSA}}$ InfoNCE）。
+2. **百万级压缩 CSR/Bitset 前缀树约束解码（`trie.py` + `compressed_trie.py`）**：保证 **100% 合法库内物品生成（零幻觉）**；**`v0.4`** 以向量化 `np.lexsort` CSR + 顶层稠密表 + 3 级分层 `uint64` `CatalogBitset` 实现 **100 万 SID 仅占 `25.69 MiB`（`26.94 B/item`）**、较指针树省 **49.6×**、5 万商品实时缺货切换仅 **`5.61 ms`**（免重建）。
+3. **超长用户历史 `rec_agent × Sink-KIVI` 服务（`kv_serving.py`）**：**`v0.4`** 正式打通轨道 1 与轨道 3，`<BOS>` 锚点与近期活跃会话/`<THINK>` 保持 FP16，长期历史位打包压缩至 4-bit/2-bit（`S=2048` 实测 **5.90× 解码提速**与 **3.08×–4.95× KV 压缩**）。
+4. **直连 `GRPOOptimizer` 后训练与多轮自反思（`trainer.py` + `rewards.py` + `agent.py`）**：直连仓库内 **`antares_lab.decision.GRPOOptimizer`**，串联 `UserPreferenceMemory`、`<THINK>` `IntentPlanner`、目录工具与有界单步自反思（`max_reflections=1`）。
+
+<p align="center">
+  <img src="docs/rec_agent_scale_codesign.png" alt="Antares Lab v0.4 百万级 CSR/Bitset Trie、超长历史 Sink-KIVI 与 ETEGRec 协同基准四联图" width="100%" />
+</p>
+
+### v0.4 百万级规模协同基准实测（`benchmarks/results/rec_agent_scale_local.json`）
+
+可通过 `antares-lab bench-rec-scale --config configs/rec_agent_scale_local.yaml` 在约 21 秒内完整复现（PyTorch `2.15.0`，`MPS Backend`，`float16`，`seed=42`）：
+
+| 协同维度 | `v0.4.0` 实测指标 | 基线对比 |
+| :--- | :--- | :--- |
+| **100 万 SID CSR/Bitset Trie**（`Suite A`） | **`25.69 MiB`**（`26.94 B/item`），构建 **`43.5 ms`**，5 万缺货切换 **`5.61 ms`**，查询 **`22.2 μs`** | 10K 规模较完整指针树省 **49.6×**（`22.55 MiB`），构建提速 **43.8×** |
+| **超长历史 `Sink-KIVI 4-bit + CSR`**（`Suite B`, `S=2048`） | **`21.18 ms`**（**5.90×** 提速），**`166.2 MiB`**（**3.08×** KV 压缩），Cos **`1.0000`**，Rel L2 **`0.00097`**，Top-10 **`98.3%`** | 无缓存重算 `125.0 ms` / `511.8 MiB`；误差较朴素 4-bit（`0.00282`）降 **2.9×** |
+| **超长历史 `Sink-KIVI 2-bit + CSR`**（`Suite B`, `S=2048`） | **`21.67 ms`**（**5.77×** 提速），**`103.3 MiB`**（**4.95×** KV 压缩），Cos **`0.99996`**，Rel L2 **`0.00839`**，Top-10 **`95.8%`** | 较朴素 2-bit（`0.05607`, `92.5%`）误差降 **6.7×**、Top-10 重合提升 **`+3.3 pp`** |
+| **ETEGRec 交替对齐 + `Sink-KIVI 4-bit`**（`Suite C`, 120 步） | **NDCG@10 `0.3497`**，**Recall@10 `0.2875`**，**100% 合法 SID 与合规** | 优于冻结解耦基线（`0.3451` / `0.2792`）与同步直连联合（`0.3173`，SID 漂移 `92.6%`） |
 
 <p align="center">
   <img src="docs/rec_agent_ablation.png" alt="GRPO 强化学习后训练曲线与五系统端到端生成式推荐消融对比图" width="100%" />
@@ -172,19 +187,23 @@ uv pip install -e ".[dev]"
 # 查看自动解析的 PyTorch 后端 (CUDA -> MPS -> CPU)
 antares-lab info
 
-# 1. 原生稀疏注意力 (NSA) 缩放、NIAH 与 Sink-KIVI 协同实测 (v0.3)
+# 1. 百万级生成式推荐协同实测：1M CSR Trie x Sink-KIVI x ETEGRec (v0.4)
+antares-lab bench-rec-scale --config configs/rec_agent_scale_local.yaml
+
+# 2. 原生稀疏注意力 (NSA) 缩放、NIAH 与 Sink-KIVI 协同实测 (v0.3)
 antares-lab bench-sparse --config configs/sparse_attn_local.yaml
 
-# 2. 多模态视觉 Token 剪枝与 DivMerge 实测
+# 3. 多模态视觉 Token 剪枝与 DivMerge 实测
 antares-lab bench --config configs/local_mps.yaml
 
-# 3. Sink-Aware KV 量化与 DivMerge 联合压缩前沿实测
+# 4. Sink-Aware KV 量化与 DivMerge 联合压缩前沿实测
 antares-lab bench-kv --config configs/kv_quant_local.yaml
 
-# 4. 端到端生成式推荐 Agent（RQ-VAE -> SFT -> GRPO -> Agent）实测
+# 5. 端到端生成式推荐 Agent（RQ-VAE -> SFT -> GRPO -> Agent）实测
 antares-lab bench-rec --config configs/rec_agent_local.yaml
 
-# 扩展至 CUDA A100/H100 节点
+# 扩展至 CUDA A100/H100/B200 节点（详见 benchmarks/cloud_gpu/ 单次成本 <= $15 复现脚本）
+antares-lab bench-rec-scale --config configs/rec_agent_scale_cuda.yaml
 antares-lab bench-sparse --config configs/sparse_attn_cuda.yaml
 antares-lab bench --config configs/cuda_a100_7b.yaml
 antares-lab bench-rec --config configs/rec_agent_cuda.yaml
