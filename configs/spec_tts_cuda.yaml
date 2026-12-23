@@ -1,0 +1,56 @@
+# Scaled NVIDIA CUDA (A100 / H100 / B200) SpecTTS Co-Design benchmark config
+# Targets a 7B-class (32L, D=4096, GQA 32:8, FP16) Layer-Skip Self-Speculative
+# throughput sweep paired with 240-problem x 64-rollout Neural PRM Test-Time Scaling.
+# Usage on a user-provisioned CUDA host:
+#   bash benchmarks/cloud_gpu/run_spec_tts_h100.sh
+
+suite_name: spec_tts_cuda
+seed: 42
+
+hardware:
+  device: cuda           # Requires NVIDIA CUDA GPU; change to cuda:0 or auto if desired
+  dtype: float16         # Native FP16 Tensor Core execution on Ampere / Hopper / Blackwell
+
+suite_a1:
+  vocab_size: 128
+  hidden_dim: 384
+  num_layers: 16
+  num_heads: 8
+  num_kv_heads: 2
+  exit_layers: [3, 6, 9, 12]
+  train_steps: 120
+  num_train_seqs: 128
+  num_eval_prompts: 16
+  seq_len: 96
+  prompt_len: 24
+  gen_tokens: 64
+  eval_gamma: 6
+  lr: 0.0020
+
+suite_a2:
+  vocab_size: 1024
+  hidden_dim: 4096
+  num_layers: 32
+  num_heads: 32
+  num_kv_heads: 8
+  exit_layers: [6, 8, 12, 16]
+  gammas: [1, 2, 4, 6, 8]
+  prompt_len: 128
+  gen_tokens: 128
+  warmup_runs: 3
+  timed_runs: 8
+
+suite_b:
+  num_train_problems: 60
+  num_test_problems: 240
+  rollouts_per_problem: 64
+  num_steps: 6
+  prm_hidden_dim: 128
+  prm_train_steps: 140
+  budgets: [1, 2, 4, 8, 16, 32, 64]
+  compute_opt_avg_budgets: [4, 8, 16, 24]
+  num_trials: 48
+
+outputs:
+  json_path: benchmarks/results/spec_tts_cuda.json
+  chart_path: docs/spec_tts_frontier_cuda.png

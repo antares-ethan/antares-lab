@@ -10,6 +10,7 @@ All Antares Lab core algorithms and unit tests run out-of-the-box on local PyTor
 | :--- | :--- | :--- | :---: | :---: | :--- |
 | `run_rec_agent_scale_h100.sh` | `configs/rec_agent_scale_cuda.yaml` | 1× H100 80GB SXM (or A100 80GB) | ~6–10 min | **$0.50–$0.80** | `benchmarks/results/rec_agent_scale_cuda.json`, `docs/rec_agent_scale_codesign_cuda.png` |
 | `run_rec_agent_scale_h100.sh --with-nsa` | `configs/rec_agent_scale_cuda.yaml` + `configs/sparse_attn_cuda.yaml` | 1× H100 80GB SXM (or B200) | ~12–18 min | **$1.00–$1.50** | Above + `benchmarks/results/sparse_attn_cuda.json`, `docs/sparse_attention_frontier_cuda.png` |
+| `run_spec_tts_h100.sh` | `configs/spec_tts_cuda.yaml` | 1× H100 80GB SXM (or A100/B200) | ~8–14 min | **$0.60–$1.20** | `benchmarks/results/spec_tts_cuda.json`, `docs/spec_tts_frontier_cuda.png` |
 
 ## Quick Usage on a CUDA Host
 

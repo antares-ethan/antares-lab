@@ -1,0 +1,55 @@
+# Local PyTorch (CUDA / MPS / CPU) SpecTTS Co-Design benchmark config
+# Layer-Skip Self-Speculative Decoding x PRM Test-Time Compute Scaling
+# Executes out-of-the-box via:
+#   python benchmarks/bench_spec_tts.py --config configs/spec_tts_local.yaml
+
+suite_name: spec_tts_local
+seed: 42
+
+hardware:
+  device: auto           # Priority: cuda -> mps -> cpu
+  dtype: float32         # Memory-bandwidth-bound local timing across MPS/CPU/CUDA
+
+suite_a1:
+  vocab_size: 64
+  hidden_dim: 192
+  num_layers: 12
+  num_heads: 6
+  num_kv_heads: 2
+  exit_layers: [2, 4, 6, 8]
+  train_steps: 65
+  num_train_seqs: 48
+  num_eval_prompts: 6
+  seq_len: 56
+  prompt_len: 16
+  gen_tokens: 32
+  eval_gamma: 5
+  lr: 0.0025
+
+suite_a2:
+  vocab_size: 256
+  hidden_dim: 2048
+  num_layers: 12
+  num_heads: 16
+  num_kv_heads: 4
+  exit_layers: [2, 3, 4, 6]
+  gammas: [1, 2, 4, 6, 8]
+  prompt_len: 32
+  gen_tokens: 48
+  warmup_runs: 1
+  timed_runs: 3
+
+suite_b:
+  num_train_problems: 30
+  num_test_problems: 120
+  rollouts_per_problem: 32
+  num_steps: 5
+  prm_hidden_dim: 64
+  prm_train_steps: 80
+  budgets: [1, 2, 4, 8, 16, 32]
+  compute_opt_avg_budgets: [2, 4, 8, 12]
+  num_trials: 32
+
+outputs:
+  json_path: benchmarks/results/spec_tts_local.json
+  chart_path: docs/spec_tts_frontier.png

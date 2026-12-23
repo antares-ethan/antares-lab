@@ -209,62 +209,75 @@ def verify_draft_tokens(
     p_all = target_probs.float()
     q_all = draft_probs.float()
 
-    if not greedy and uniform_draws is None:
+    if greedy:
+        target_argmax = torch.argmax(p_all, dim=-1).to(dtype=torch.long)
+        matches = (draft_tokens == target_argmax[:k_steps]).tolist()
+        for i, matched in enumerate(matches):
+            if not matched:
+                out_tokens = torch.cat(
+                    (draft_tokens[:i], target_argmax[i : i + 1]),
+                    dim=0,
+                ).to(dtype=torch.long, device=device)
+                return VerificationStepResult(
+                    accepted_tokens=out_tokens,
+                    num_drafted=k_steps,
+                    num_accepted_draft=i,
+                    emitted_count=i + 1,
+                    all_accepted=False,
+                    bonus_token_used=False,
+                    rejection_position=i,
+                )
+
+        out_tokens = torch.cat((draft_tokens, target_argmax[k_steps : k_steps + 1]), dim=0).to(
+            dtype=torch.long, device=device
+        )
+        return VerificationStepResult(
+            accepted_tokens=out_tokens,
+            num_drafted=k_steps,
+            num_accepted_draft=k_steps,
+            emitted_count=k_steps + 1,
+            all_accepted=True,
+            bonus_token_used=True,
+            rejection_position=None,
+        )
+
+    if uniform_draws is None:
         uniform_draws = torch.rand(k_steps, device=device, generator=generator, dtype=torch.float32)
 
-    accepted: list[torch.Tensor] = []
+    idx_col = draft_tokens.to(dtype=torch.long).unsqueeze(-1)
+    p_tok = p_all[:k_steps].gather(-1, idx_col).squeeze(-1)
+    q_tok = q_all[:k_steps].gather(-1, idx_col).squeeze(-1)
+    ones = torch.ones_like(p_tok)
+    zeros = torch.zeros_like(p_tok)
+    ratio_accept = torch.minimum(ones, p_tok / q_tok.clamp_min(eps))
+    zero_q_accept = torch.where(p_tok > 0.0, ones, zeros)
+    accept_probs = torch.where(q_tok > 0.0, ratio_accept, zero_q_accept)
+    accepted_flags = (uniform_draws.to(device=device, dtype=torch.float32) <= accept_probs).tolist()
 
-    for i in range(k_steps):
-        tok = draft_tokens[i]
-        p_i = p_all[i]
-        q_i = q_all[i]
-
-        if greedy:
-            target_tok = torch.argmax(p_i)
-            if int(tok.item()) == int(target_tok.item()):
-                accepted.append(tok)
-            else:
-                accepted.append(target_tok)
-                out_tokens = torch.stack(accepted).to(dtype=torch.long, device=device)
-                return VerificationStepResult(
-                    accepted_tokens=out_tokens,
-                    num_drafted=k_steps,
-                    num_accepted_draft=i,
-                    emitted_count=i + 1,
-                    all_accepted=False,
-                    bonus_token_used=False,
-                    rejection_position=i,
-                )
-        else:
-            p_tok = p_i[tok]
-            q_tok = q_i[tok]
-            if float(q_tok.item()) <= 0.0:
-                accept_prob = 1.0 if float(p_tok.item()) > 0.0 else 0.0
-            else:
-                accept_prob = min(1.0, float((p_tok / q_tok.clamp_min(eps)).item()))
-            assert uniform_draws is not None
-            r_val = float(uniform_draws[i].item())
-            if r_val <= accept_prob:
-                accepted.append(tok)
-            else:
-                res_p = residual_distribution(p_i, q_i, eps=eps)
-                correction_tok = sample_from_probs(res_p, greedy=False, generator=generator)
-                accepted.append(correction_tok)
-                out_tokens = torch.stack(accepted).to(dtype=torch.long, device=device)
-                return VerificationStepResult(
-                    accepted_tokens=out_tokens,
-                    num_drafted=k_steps,
-                    num_accepted_draft=i,
-                    emitted_count=i + 1,
-                    all_accepted=False,
-                    bonus_token_used=False,
-                    rejection_position=i,
-                )
+    for i, accepted_flag in enumerate(accepted_flags):
+        if not accepted_flag:
+            res_p = residual_distribution(p_all[i], q_all[i], eps=eps)
+            correction_tok = sample_from_probs(res_p, greedy=False, generator=generator)
+            out_tokens = torch.cat(
+                (draft_tokens[:i], correction_tok.view(1).to(dtype=torch.long, device=device)),
+                dim=0,
+            ).to(dtype=torch.long, device=device)
+            return VerificationStepResult(
+                accepted_tokens=out_tokens,
+                num_drafted=k_steps,
+                num_accepted_draft=i,
+                emitted_count=i + 1,
+                all_accepted=False,
+                bonus_token_used=False,
+                rejection_position=i,
+            )
 
     # All K drafted tokens accepted -> emit bonus token from p_K!
-    bonus_tok = sample_from_probs(p_all[k_steps], greedy=greedy, generator=generator)
-    accepted.append(bonus_tok)
-    out_tokens = torch.stack(accepted).to(dtype=torch.long, device=device)
+    bonus_tok = sample_from_probs(p_all[k_steps], greedy=False, generator=generator)
+    out_tokens = torch.cat(
+        (draft_tokens, bonus_tok.view(1).to(dtype=torch.long, device=device)),
+        dim=0,
+    ).to(dtype=torch.long, device=device)
     return VerificationStepResult(
         accepted_tokens=out_tokens,
         num_drafted=k_steps,
