@@ -17,24 +17,53 @@
 
 ---
 
-## 项目全景（`v0.4`）
+## 项目全景（`v0.5`）
 
-**Antares Lab** 是一个结构清晰、跨硬件可复现的模型优化研究代码库，将**推理效率优化**、**强化学习后训练**与**百万级端到端生成式推荐智能体**统一在三条互相关联的研究轨道之下：
+**Antares Lab** 是一个结构清晰、跨硬件可复现的模型优化研究代码库，将**推理效率优化**、**测试时算力缩放与强化学习后训练**以及**百万级端到端生成式推荐智能体**统一在三条互相关联的研究轨道之下：
 
 | 研究轨道 | 核心模块 | 版本 | 核心算法与实测亮点 |
 | :--- | :--- | :---: | :--- |
 | **Core 基础设施** | `antares_lab.core` | 已验证 | `CUDA → MPS → CPU` 自动设备调度、确定性随机种子、严格同步的端到端延迟与显存 Profiler、JSON/Markdown 报告器 |
-| **轨道 3 · 生成式推荐 Agent** | `antares_lab.rec_agent` | **v0.4 新增** | **百万级端到端生成式推荐智能体**：**100 万 SID 压缩 CSR/Bitset 前缀树**（`25.69 MiB`、`26.94 B/item`、较指针树省 **49.6×**、5 万缺货切换 `5.61 ms`）+ **超长历史 `rec_agent × Sink-KIVI`**（**5.90× 解码加速、3.08×–4.95× KV 压缩、2-bit 误差降 6.7×**）+ **ETEGRec 交替联合对齐** + **RQ-VAE + GRPO**（**NDCG@10 +75%、100% 合规、81% 冷启动召回**）+ [架构蓝图 RFC](docs/architecture/generative-rec-agent.zh-CN.md) |
+| **轨道 1 × 2 · SpecTTS** | `antares_lab.generative.speculative` + `antares_lab.decision.test_time_scaling` | **v0.5 新增** | **免辅助模型 Layer-Skip 自投机解码 × 神经 PRM 测试时算力缩放**：无损拒绝采样（**解析 L1 `1.14e-07`、MC TV `0.0086`、100% 贪心一致**）、多退出点自蒸馏（**`2.45×`** 层步节省）、**`1.93×` 真实墙钟加速**（`106.0 vs 54.9 tok/s`、**0 辅助权重**）、**神经 PRM 加权多数 `45.3% → 85.8%`**（`+40.5 pp`、**`0.3 μs/traj`**）、等耗时预算净增 **`+12.6 pp`** + [架构蓝图 RFC](docs/architecture/self-speculative-tts.zh-CN.md) |
+| **轨道 3 · 生成式推荐 Agent** | `antares_lab.rec_agent` | **v0.4** | **百万级端到端生成式推荐智能体**：**100 万 SID 压缩 CSR/Bitset 前缀树**（`25.69 MiB`、`26.94 B/item`、较指针树省 **49.6×**、5 万缺货切换 `5.61 ms`）+ **超长历史 `rec_agent × Sink-KIVI`**（**5.90× 解码加速、3.08×–4.95× KV 压缩、2-bit 误差降 6.7×**）+ **ETEGRec 交替联合对齐** + **RQ-VAE + GRPO**（**NDCG@10 +75%、100% 合规、81% 冷启动召回**）+ [架构蓝图 RFC](docs/architecture/generative-rec-agent.zh-CN.md) |
 | **轨道 1 · 稀疏注意力** | `antares_lab.generative.sparse_attention` | **v0.3** | **三分支原生稀疏注意力（`NSA`）**（重叠压缩粗粒度 + GQA 共享细粒度块选择 + 分块局部滑窗 + 可学习 Sigmoid 门控）与 **`NSA × Sink-KIVI`** 协同设计（**`S=4096` 解码加速 3.92×、NIAH 召回 94.4%、有效解码 KV 带宽压降 18.21×**）+ [架构蓝图 RFC](docs/architecture/native-sparse-attention.zh-CN.md) |
 | **轨道 1 · KV 量化** | `antares_lab.generative.kv_quant` | **v0.2** | **`Sink-KIVI`** 真实 `uint8` 位打包 2/4/8-bit 非对称 KV-Cache 量化（逐通道 Key + 逐 Token Value + FP16 Sink/近窗保护）与 **`DivMerge × Sink-KIVI`** 联合压缩（**12.56× 压缩保持 0.9991 余弦**，极限 **20.21×**） |
 | **轨道 1 · 视觉剪枝** | `antares_lab.generative.vision_token_pruning` | **v0.1** | 免训练多模态视觉 Token 剪枝与 **`DivMerge`**（MMR 多样性 + 加权余弦残差合并）+ 零侵入 HuggingFace Hook（**3.01× E2E 加速、-75% KV、0.997 查询余弦**） |
-| **轨道 2 · 决策与 RL** | `antares_lab.decision` | **v0.1** | 强类型 `TrajectoryBatch` / `PolicyOptimizer` 契约与无 Critic **`GRPOOptimizer`**（组内相对优势、Dr. GRPO 开关、Schulman-$k_3$ KL、DAPO 非对称 Clip-Higher） |
+| **轨道 2 · 决策与 RL** | `antares_lab.decision` | **v0.1–v0.5** | 强类型 `TrajectoryBatch` / `PolicyOptimizer` 契约、无 Critic **`GRPOOptimizer`**（组内相对优势、Dr. GRPO、Schulman-$k_3$ KL、DAPO Clip-Higher）与 **`ProcessRewardScorer`** 测试时验证器 |
 
-全套代码在**本地 PyTorch 后端（`MPS` / `CPU`）**开箱即用，并内置 **NVIDIA CUDA（`A100` / `H100`）** 声明式 YAML 实验配置，无缝迁移至 GPU 集群。
+全套代码在**本地 PyTorch 后端（`MPS` / `CPU`）**开箱即用，并内置 **NVIDIA CUDA（`A100` / `H100` / `B200`）** 声明式 YAML 与 `benchmarks/cloud_gpu/` 单卡复现脚本。
 
 ---
 
-## 1. 原生稀疏注意力（`NSA`）与 `Sink-KIVI` 协同设计（`antares_lab.generative.sparse_attention`）— v0.3
+## 1. Layer-Skip 自投机解码 × PRM 测试时算力缩放（`SpecTTS`）— v0.5
+
+> 完整无损拒绝采样证明、早层 KV 复用回滚不变量、倒 U 墙钟曲面规律、算力最优拐点分析与 Loop Transformer 架构延展：**[架构蓝图 RFC（简体中文）](docs/architecture/self-speculative-tts.zh-CN.md)** | **[Architecture Blueprint RFC (English)](docs/architecture/self-speculative-tts.md)**
+
+测试时算力缩放（Test-Time Compute Scaling）通过并行生成 $N$ 条思维链并用过程奖励模型（PRM）验分大幅提升推理准确率，但会让自回归解码耗时成倍膨胀。`SpecTTS` 在单一权重模型内协同打通两条正交加速路径：
+
+1. **免辅助模型 Layer-Skip 自投机引擎（`antares_lab.generative.speculative`）**：直接用目标模型自身前 `0 .. E-1` 层起草 $K$ 个 Token，通过支持每层独立长度与 $O(1)$ 回滚的 `SpeculativeKVCache` 缓存早层 KV 与隐藏态，并行验证阶段**仅执行剩余层 `E .. N-1`**。向量化无损拒绝采样与残差分布 $\text{norm}(\max(0, p-q))$ 保证**解析 L1 误差 `1.14e-07`**、**MC TV `0.0086`**（较 `0.4500` 压降 `52.3×`）及 **100% 贪心逐 Token 一致**。
+2. **多退出点 KL 自蒸馏（`compute_early_exit_loss`）**：将早退层向截断梯度的最终层自蒸馏，把 `E=2/12`（跳 83.3%）未见序列接受率从 **`19.0% → 71.8%`**（`4.36 tok/round`，顺序层步省 **`2.45×`**，领先选择性跳层 `34.6% / 1.47×`）。
+3. **神经 PRM 测试时缩放引擎（`antares_lab.decision.test_time_scaling`）**：内置可训练 `ProcessRewardScorer`（均摊耗时仅 **`0.3 μs/traj`**，`<0.01%` 占比）、5 种步级聚合（`min`/`prod`/`mean`/`last`/`log_mean_exp`）、`weighted_majority_vote`、多样性束选 `prm_beam_select` 与注水法 `allocate_compute_optimal_budget`。
+
+<p align="center">
+  <img src="docs/spec_tts_frontier.png" alt="Antares Lab v0.5 SpecTTS 联合前沿四联图：多退出点自蒸馏、真实墙钟加速曲面、神经 PRM 测试时缩放与端到端延迟-准确率前沿" width="100%" />
+</p>
+
+### v0.5 SpecTTS 联合协同基准实测（`benchmarks/results/spec_tts_local.json`）
+
+可通过 `antares-lab bench-spec-tts --config configs/spec_tts_local.yaml` 完整复现（PyTorch `2.15.0`，`MPS Backend`，`float32`，`seed=42`；7B 级 CUDA 复现脚本见 `benchmarks/cloud_gpu/run_spec_tts_h100.sh`）：
+
+| 协同维度 | `v0.5.0` 实测指标 | 基线对比 |
+| :--- | :--- | :--- |
+| **无损拒绝采样验真** | 解析 L1 **`1.14e-07`**，MC TV **`0.0086`**（压降 **`52.3×`**），**100.0% 贪心一致** | 原始草稿偏差 `0.4500`；理论接受率 `0.5500` vs 实测 `0.5485` |
+| **多退出点自蒸馏**（`Suite A1`, `E=2/12`） | 接受率 **`71.8%`**，**`4.36 tok/round`**，顺序层步节省 **`2.45×`** | 标准 CE `19.0%`（`1.06×`）；选择性跳层 `34.6%`（`1.47×`） |
+| **真实墙钟吞吐峰值**（`Suite A2`, `529.84M`） | **`1.93×`** 墙钟加速（`105.98 vs 54.90 tok/s`，`452.9 vs 874.3 ms`），`E=3/12 K=8`，**0 辅助权重** | `E=2/12` 呈经典倒 U 曲线（`K=6` 见顶 `1.59×`，`K=8` 回落 `1.37×`） |
+| **神经 PRM 测试时缩放**（`Suite B`, `3,840` 轨迹） | **`PRM 加权多数 (min)`**：**`45.3% → 85.8%`**（`+40.5 pp`），验分仅 **`0.3 μs/traj`** | 多数投票停滞 `45.0%`；ORM `last` 停滞 `50.0%`；算力最优均 `N=12` 再增 **`+1.0 pp`**（`83.1%`） |
+| **联合 `SpecTTS` 延迟前沿**（`Suite C`） | `N=32` 端到端提速 **`1.93×`**（`27.98 s → 14.49 s`），等耗时 `~1.8 s` 提分 **`+12.6 pp`**（`71.4%` vs `58.8%`） | 与原生解码 + PRM 精度完全无损一致（`N=32` 同为 `85.8%`） |
+
+---
+
+## 2. 原生稀疏注意力（`NSA`）与 `Sink-KIVI` 协同设计（`antares_lab.generative.sparse_attention`）— v0.3
 
 > 完整数学因果不变量、GQA 硬件分块、`G = l'` 分页 KV 对齐与诚实实验边界：**[架构蓝图 RFC（简体中文）](docs/architecture/native-sparse-attention.zh-CN.md)** | **[Architecture Blueprint RFC (English)](docs/architecture/native-sparse-attention.md)**
 
@@ -81,7 +110,7 @@
 
 ---
 
-## 2. 百万级端到端生成式推荐智能体（`antares_lab.rec_agent`）— v0.2 → v0.4
+## 3. 百万级端到端生成式推荐智能体（`antares_lab.rec_agent`）— v0.2 → v0.4
 
 > 完整工业级系统设计、100 万 CSR/Bitset Trie 与 ETEGRec 实测章节、P99 ≤ 80 ms 在线服务延迟预算与 GRPO 防奖励黑客指南：**[架构蓝图 RFC（简体中文）](docs/architecture/generative-rec-agent.zh-CN.md)** | **[Architecture Blueprint RFC (English)](docs/architecture/generative-rec-agent.md)**
 
@@ -127,7 +156,7 @@
 
 ---
 
-## 3. Sink-Aware 非对称 KV-Cache 量化与 `DivMerge` 联合压缩（`antares_lab.generative.kv_quant`）— v0.2
+## 4. Sink-Aware 非对称 KV-Cache 量化与 `DivMerge` 联合压缩（`antares_lab.generative.kv_quant`）— v0.2
 
 大模型 Key 缓存存在显著**持久通道异常值**，Value 缓存存在**Token 级异常值**，且序列起始 Attention-Sink Token 往往吸收 40%+ 的注意力质量。`AsymmetricKVQuantizer` 实现**真实 `uint8` 位打包 2/4/8-bit 非对称量化**（逐通道分组 Key + 逐 Token 分组 Value + 起始 Sink 与局部近窗 FP16 精确保留），并直接兼容 `DivMerge` 的 `log(token_weights)` 比例注意力。
 
@@ -163,7 +192,7 @@
 
 ---
 
-## 4. 免训练多模态视觉 Token 剪枝与 `DivMerge`（`antares_lab.generative.vision_token_pruning`）— v0.1
+## 5. 免训练多模态视觉 Token 剪枝与 `DivMerge`（`antares_lab.generative.vision_token_pruning`）— v0.1
 
 <p align="center">
   <img src="docs/pareto_frontier.png" alt="PyTorch MPS 实测加速比与表征保真度 Pareto 前沿图" width="100%" />
@@ -187,22 +216,26 @@ uv pip install -e ".[dev]"
 # 查看自动解析的 PyTorch 后端 (CUDA -> MPS -> CPU)
 antares-lab info
 
-# 1. 百万级生成式推荐协同实测：1M CSR Trie x Sink-KIVI x ETEGRec (v0.4)
+# 1. SpecTTS 协同实测：Layer-Skip 自投机解码 x 神经 PRM 测试时算力缩放 (v0.5)
+antares-lab bench-spec-tts --config configs/spec_tts_local.yaml
+
+# 2. 百万级生成式推荐协同实测：1M CSR Trie x Sink-KIVI x ETEGRec (v0.4)
 antares-lab bench-rec-scale --config configs/rec_agent_scale_local.yaml
 
-# 2. 原生稀疏注意力 (NSA) 缩放、NIAH 与 Sink-KIVI 协同实测 (v0.3)
+# 3. 原生稀疏注意力 (NSA) 缩放、NIAH 与 Sink-KIVI 协同实测 (v0.3)
 antares-lab bench-sparse --config configs/sparse_attn_local.yaml
 
-# 3. 多模态视觉 Token 剪枝与 DivMerge 实测
+# 4. 多模态视觉 Token 剪枝与 DivMerge 实测
 antares-lab bench --config configs/local_mps.yaml
 
-# 4. Sink-Aware KV 量化与 DivMerge 联合压缩前沿实测
+# 5. Sink-Aware KV 量化与 DivMerge 联合压缩前沿实测
 antares-lab bench-kv --config configs/kv_quant_local.yaml
 
-# 5. 端到端生成式推荐 Agent（RQ-VAE -> SFT -> GRPO -> Agent）实测
+# 6. 端到端生成式推荐 Agent（RQ-VAE -> SFT -> GRPO -> Agent）实测
 antares-lab bench-rec --config configs/rec_agent_local.yaml
 
 # 扩展至 CUDA A100/H100/B200 节点（详见 benchmarks/cloud_gpu/ 单次成本 <= $15 复现脚本）
+antares-lab bench-spec-tts --config configs/spec_tts_cuda.yaml
 antares-lab bench-rec-scale --config configs/rec_agent_scale_cuda.yaml
 antares-lab bench-sparse --config configs/sparse_attn_cuda.yaml
 antares-lab bench --config configs/cuda_a100_7b.yaml

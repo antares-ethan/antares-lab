@@ -1,6 +1,6 @@
 # On-Demand Cloud GPU Reproduction Recipes (`benchmarks/cloud_gpu/`)
 
-All Antares Lab core algorithms and unit tests run out-of-the-box on local PyTorch backends (`CUDA / MPS / CPU`). This directory provides **plug-and-play single-GPU CUDA reproduction scripts** for large-scale workloads (5M-item CSR Trie, 16K-context 32-layer NSA, multi-round ETEGRec) intended to run on a user-provisioned `A100` / `H100` / `B200` host.
+All Antares Lab core algorithms and unit tests run out-of-the-box on local PyTorch backends (`CUDA / MPS / CPU`). This directory provides **plug-and-play single-GPU CUDA reproduction scripts** for large-scale workloads (7B-class SpecTTS Layer-Skip × PRM scaling, 5M-item CSR Trie, 16K-context 32-layer NSA, multi-round ETEGRec) intended to run on a user-provisioned `A100` / `H100` / `B200` host.
 
 > **Cost & Authorization Guardrail**: Scripts here never call cloud provisioning APIs or incur spend automatically. Run them manually only after provisioning a GPU instance under your own budget.
 
@@ -19,5 +19,6 @@ uv venv --python 3.12 .venv
 source .venv/bin/activate
 uv pip install -e ".[dev]"
 
+bash benchmarks/cloud_gpu/run_spec_tts_h100.sh
 bash benchmarks/cloud_gpu/run_rec_agent_scale_h100.sh --with-nsa
 ```

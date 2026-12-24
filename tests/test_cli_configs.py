@@ -60,6 +60,14 @@ def test_shipped_yaml_configs_are_valid() -> None:
         assert "suite_a" in scale_cfg and "suite_b" in scale_cfg and "suite_c" in scale_cfg
         assert max(scale_cfg["suite_a"]["catalog_sizes"]) >= 1_000_000
 
+    for spec_rel, expected_dev in (
+        ("configs/spec_tts_local.yaml", "auto"),
+        ("configs/spec_tts_cuda.yaml", "cuda"),
+    ):
+        spec_cfg = load_yaml_config(REPO_ROOT / spec_rel)
+        assert spec_cfg["hardware"]["device"] == expected_dev
+        assert "suite_a1" in spec_cfg and "suite_a2" in spec_cfg and "suite_b" in spec_cfg
+
 
 def test_cli_info_command(capsys: object) -> None:
     code = cli_main(["info", "--device", "cpu"])
@@ -124,8 +132,8 @@ def test_cli_bench_smoke_cpu_with_plots(tmp_path: Path) -> None:
     assert len(parsed["records"]) == 4 * 3
 
 
-def test_top_level_v04_exports_and_version() -> None:
-    assert antares_lab.__version__ == "0.4.0"
+def test_top_level_v05_exports_and_version() -> None:
+    assert antares_lab.__version__ == "0.5.0"
     required = {
         "NSA_PRESETS",
         "BranchGateMLP",
@@ -159,6 +167,44 @@ def test_top_level_v04_exports_and_version() -> None:
         "kv_cached_decode_step",
         "prefill_rec_kv_cache",
         "resolve_rec_quantizer",
+        # v0.5 SpecTTS exports
+        "CausalGQABlock",
+        "DraftMode",
+        "LayerSkipCausalLM",
+        "LayerSkipSpecConfig",
+        "RMSNorm",
+        "SelfSpeculativeDecoder",
+        "SpeculativeDecodeConfig",
+        "SpeculativeGenerationResult",
+        "SpeculativeKVCache",
+        "SpeculativeStats",
+        "VerificationStepResult",
+        "exact_speculative_marginal_distribution",
+        "expected_acceptance_rate",
+        "logits_to_probs",
+        "residual_distribution",
+        "sample_from_probs",
+        "verify_draft_tokens",
+        "VALID_AGGREGATIONS",
+        "VALID_STRATEGIES",
+        "AggregationMode",
+        "CandidateTrajectory",
+        "ProblemRollouts",
+        "ProcessRewardScorer",
+        "ReasoningStep",
+        "ScalingCurvePoint",
+        "ScalingDecision",
+        "SelectionStrategy",
+        "aggregate_step_rewards",
+        "aggregate_step_rewards_tensor",
+        "allocate_compute_optimal_budget",
+        "best_of_n",
+        "compute_pass_at_k",
+        "evaluate_tts_scaling_curve",
+        "majority_vote",
+        "prm_beam_select",
+        "score_candidate",
+        "weighted_majority_vote",
     }
     assert required.issubset(set(antares_lab.__all__))
     layer = antares_lab.build_sparse_attention(
@@ -173,6 +219,104 @@ def test_top_level_v04_exports_and_version() -> None:
     assert bitset.count() == 128
     bitset.set_leaves([0, 7, 127], False)
     assert bitset.count() == 125
+
+    spec_cfg = antares_lab.LayerSkipSpecConfig(
+        vocab_size=32, hidden_dim=32, num_layers=4, num_heads=4, num_kv_heads=2, exit_layer=2
+    )
+    spec_model = antares_lab.LayerSkipCausalLM(spec_cfg).eval()
+    decoder = antares_lab.SelfSpeculativeDecoder(spec_model)
+    prompt = torch.tensor([1, 2, 3, 4], dtype=torch.long)
+    van = decoder.generate_vanilla(prompt, max_new_tokens=6, temperature=0.0)
+    spec = decoder.generate_speculative(
+        prompt, max_new_tokens=6, config=antares_lab.SpeculativeDecodeConfig(gamma=3)
+    )
+    assert torch.equal(van.generated_ids, spec.generated_ids)
+
+    cands = [
+        antares_lab.CandidateTrajectory(trajectory_id=0, answer="42", step_scores=(0.95, 0.90)),
+        antares_lab.CandidateTrajectory(trajectory_id=1, answer="17", step_scores=(0.95, 0.05)),
+    ]
+    dec = antares_lab.weighted_majority_vote(cands, aggregation="min")
+    assert dec.selected_answer == "42"
+    budgets = antares_lab.allocate_compute_optimal_budget([0.1, 0.5, 0.9], total_budget=18)
+    assert sum(budgets) == 18 and budgets[0] <= budgets[1] <= budgets[2]
+
+
+def test_cli_bench_spec_tts_smoke_cpu_with_plot(tmp_path: Path, capsys: object) -> None:
+    mini_cfg = {
+        "suite_name": "spec_tts_cli_smoke_cpu",
+        "seed": 42,
+        "hardware": {"device": "cpu", "dtype": "float32"},
+        "suite_a1": {
+            "vocab_size": 32,
+            "hidden_dim": 48,
+            "num_layers": 4,
+            "num_heads": 4,
+            "num_kv_heads": 2,
+            "exit_layers": [1, 2],
+            "train_steps": 6,
+            "num_train_seqs": 8,
+            "num_eval_prompts": 2,
+            "seq_len": 20,
+            "prompt_len": 8,
+            "gen_tokens": 8,
+            "eval_gamma": 2,
+            "lr": 0.003,
+        },
+        "suite_a2": {
+            "vocab_size": 32,
+            "hidden_dim": 48,
+            "num_layers": 4,
+            "num_heads": 4,
+            "num_kv_heads": 2,
+            "exit_layers": [1, 2],
+            "gammas": [1, 2],
+            "prompt_len": 8,
+            "gen_tokens": 8,
+            "warmup_runs": 1,
+            "timed_runs": 1,
+        },
+        "suite_b": {
+            "num_train_problems": 6,
+            "num_test_problems": 12,
+            "rollouts_per_problem": 4,
+            "num_steps": 3,
+            "prm_hidden_dim": 16,
+            "prm_train_steps": 20,
+            "budgets": [1, 2, 4],
+            "compute_opt_avg_budgets": [2],
+            "num_trials": 4,
+        },
+        "outputs": {
+            "json_path": "out/spec_tts.json",
+            "chart_path": "out/spec_tts.png",
+        },
+    }
+    cfg_path = tmp_path / "mini_spec_tts.yaml"
+    cfg_path.write_text(yaml.safe_dump(mini_cfg), encoding="utf-8")
+
+    code = cli_main(
+        [
+            "bench-spec-tts",
+            "--config",
+            str(cfg_path),
+            "--device",
+            "cpu",
+            "--root-dir",
+            str(tmp_path),
+        ]
+    )
+    assert code == 0
+    captured = capsys.readouterr()  # type: ignore[attr-defined]
+    assert "Suite A1" in captured.out
+    assert "Suite A2" in captured.out
+    assert "Suite B" in captured.out
+    assert "Suite C" in captured.out
+
+    json_out = tmp_path / "out" / "spec_tts.json"
+    chart_out = tmp_path / "out" / "spec_tts.png"
+    assert json_out.exists()
+    assert chart_out.exists() and chart_out.stat().st_size > 10_000
 
 
 def test_cli_bench_rec_scale_smoke_cpu_with_plot(tmp_path: Path, capsys: object) -> None:

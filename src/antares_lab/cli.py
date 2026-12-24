@@ -142,6 +142,40 @@ def _cmd_bench_rec_scale(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_bench_spec_tts(args: argparse.Namespace) -> int:
+    from antares_lab.generative.speculative.benchmark import (
+        load_spec_tts_config,
+        run_spec_tts_benchmark,
+    )
+
+    cfg = load_spec_tts_config(args.config)
+    report = run_spec_tts_benchmark(
+        cfg,
+        device_override=args.device,
+        generate_plots=not args.no_plots,
+        base_dir=Path(args.root_dir) if args.root_dir else None,
+    )
+    hw = report.hardware
+    lv = report.lossless_verification
+    print(
+        f"Suite: {report.suite_name} | Device: {hw['device_name']} | "
+        f"PyTorch {hw['torch_version']} ({hw['dtype']})"
+    )
+    print(
+        f"Lossless Check: Analytical L1={lv['analytical_marginal_l1_err']:.2e} | "
+        f"MC TV={lv['empirical_tv_err']:.4f} ({lv['tv_reduction_factor']:.1f}x reduction)"
+    )
+    print("\n### Suite A1 · Multi-Exit Self-Distillation Alignment\n")
+    print(report.to_markdown_suite_a1())
+    print("\n### Suite A2 · Layer-Skip Wall-Clock Throughput Sweep\n")
+    print(report.to_markdown_suite_a2())
+    print("\n### Suite B · Neural PRM Test-Time Compute Scaling\n")
+    print(report.to_markdown_suite_b())
+    print("\n### Suite C · Joint SpecTTS Co-Design Frontier\n")
+    print(report.to_markdown_suite_c())
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="antares-lab",
@@ -232,6 +266,27 @@ def build_parser() -> argparse.ArgumentParser:
         "--root-dir", default=None, help="Output base directory (default: CWD)."
     )
     p_rec_scale.set_defaults(func=_cmd_bench_rec_scale)
+
+    p_spec_tts = sub.add_parser(
+        "bench-spec-tts",
+        help=(
+            "Run the SpecTTS Co-Design benchmark: Layer-Skip Self-Speculative Decoding "
+            "x Neural PRM Test-Time Compute Scaling."
+        ),
+    )
+    p_spec_tts.add_argument(
+        "--config",
+        default="configs/spec_tts_local.yaml",
+        help="Path to YAML SpecTTS benchmark configuration.",
+    )
+    p_spec_tts.add_argument(
+        "--device", default=None, help="Override config device (auto/cuda/mps/cpu)."
+    )
+    p_spec_tts.add_argument("--no-plots", action="store_true", help="Skip PNG chart generation.")
+    p_spec_tts.add_argument(
+        "--root-dir", default=None, help="Output base directory (default: CWD)."
+    )
+    p_spec_tts.set_defaults(func=_cmd_bench_spec_tts)
 
     return parser
 
