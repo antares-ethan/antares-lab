@@ -68,6 +68,19 @@ def test_shipped_yaml_configs_are_valid() -> None:
         assert spec_cfg["hardware"]["device"] == expected_dev
         assert "suite_a1" in spec_cfg and "suite_a2" in spec_cfg and "suite_b" in spec_cfg
 
+    for loop_rel, expected_dev in (
+        ("configs/glm54_loop_local.yaml", "auto"),
+        ("configs/glm54_loop_cuda.yaml", "cuda"),
+    ):
+        loop_cfg = load_yaml_config(REPO_ROOT / loop_rel)
+        assert loop_cfg["hardware"]["device"] == expected_dev
+        assert (
+            "suite_a" in loop_cfg
+            and "suite_b" in loop_cfg
+            and "suite_c1" in loop_cfg
+            and "suite_c2" in loop_cfg
+        )
+
 
 def test_cli_info_command(capsys: object) -> None:
     code = cli_main(["info", "--device", "cpu"])
@@ -315,6 +328,102 @@ def test_cli_bench_spec_tts_smoke_cpu_with_plot(tmp_path: Path, capsys: object) 
 
     json_out = tmp_path / "out" / "spec_tts.json"
     chart_out = tmp_path / "out" / "spec_tts.png"
+    assert json_out.exists()
+    assert chart_out.exists() and chart_out.stat().st_size > 10_000
+
+
+def test_cli_bench_loop_smoke_cpu_with_plot(tmp_path: Path, capsys: object) -> None:
+    mini_cfg = {
+        "suite_name": "glm54_loop_smoke_cpu",
+        "seed": 42,
+        "hardware": {"device": "cpu", "dtype": "float32"},
+        "suite_a": {
+            "vocab_size": 32,
+            "hidden_dim": 32,
+            "num_open_layers": 2,
+            "num_loop_layers": 2,
+            "num_close_layers": 2,
+            "max_loops": 3,
+            "num_heads": 4,
+            "num_kv_heads": 2,
+            "batch_size": 2,
+            "seq_len": 12,
+            "weight_scales": [1.0, 2.5],
+        },
+        "suite_b": {
+            "vocab_size": 32,
+            "hidden_dim": 32,
+            "num_open_layers": 2,
+            "num_loop_layers": 2,
+            "num_close_layers": 2,
+            "num_heads": 4,
+            "num_kv_heads": 2,
+            "seq_len": 24,
+            "window_sizes": [4, 8],
+            "train_steps": 4,
+            "lr": 0.003,
+            "glm54_reference_window": 4096,
+        },
+        "suite_c1": {
+            "vocab_size": 32,
+            "hidden_dim": 32,
+            "num_open_layers": 2,
+            "num_loop_layers": 2,
+            "num_close_layers": 2,
+            "num_heads": 4,
+            "num_kv_heads": 2,
+            "loop_sliding_window": 8,
+            "num_train_seqs": 6,
+            "num_eval_prompts": 2,
+            "seq_len": 18,
+            "prompt_len": 6,
+            "gen_tokens": 6,
+            "eval_gamma": 2,
+            "train_steps": 5,
+            "lr": 0.003,
+        },
+        "suite_c2": {
+            "vocab_size": 32,
+            "hidden_dim": 48,
+            "num_open_layers": 2,
+            "num_loop_layers": 2,
+            "num_close_layers": 2,
+            "num_heads": 4,
+            "num_kv_heads": 2,
+            "loop_sliding_window": 8,
+            "prompt_len": 8,
+            "gen_tokens": 6,
+            "gammas": [1, 2],
+            "warmup_runs": 1,
+            "timed_runs": 1,
+        },
+        "outputs": {
+            "json_path": "out/glm54_loop.json",
+            "chart_path": "out/glm54_loop.png",
+        },
+    }
+    cfg_path = tmp_path / "mini_loop.yaml"
+    cfg_path.write_text(yaml.safe_dump(mini_cfg), encoding="utf-8")
+
+    code = cli_main(
+        [
+            "bench-loop",
+            "--config",
+            str(cfg_path),
+            "--device",
+            "cpu",
+            "--root-dir",
+            str(tmp_path),
+        ]
+    )
+    assert code == 0
+    captured = capsys.readouterr()  # type: ignore[attr-defined]
+    assert "Suite B" in captured.out
+    assert "Suite C1" in captured.out
+    assert "Suite C2" in captured.out
+
+    json_out = tmp_path / "out" / "glm54_loop.json"
+    chart_out = tmp_path / "out" / "glm54_loop.png"
     assert json_out.exists()
     assert chart_out.exists() and chart_out.stat().st_size > 10_000
 

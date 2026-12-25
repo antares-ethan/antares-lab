@@ -9,6 +9,17 @@ from antares_lab.generative.speculative.config import (
     VerificationStepResult,
 )
 from antares_lab.generative.speculative.decoder import SelfSpeculativeDecoder
+from antares_lab.generative.speculative.loop_transformer import (
+    LoopDraftMode,
+    LoopGQABlock,
+    LoopKVCache,
+    LoopKVCacheMode,
+    LoopSelfSpeculativeDecoder,
+    LoopTransformerCausalLM,
+    LoopTransformerConfig,
+    ProgressiveLoopGate,
+    analyze_glm54_scale_profile,
+)
 from antares_lab.generative.speculative.model import (
     CausalGQABlock,
     LayerSkipCausalLM,
@@ -29,6 +40,14 @@ __all__ = [
     "DraftMode",
     "LayerSkipCausalLM",
     "LayerSkipSpecConfig",
+    "LoopDraftMode",
+    "LoopGQABlock",
+    "LoopKVCache",
+    "LoopKVCacheMode",
+    "LoopSelfSpeculativeDecoder",
+    "LoopTransformerCausalLM",
+    "LoopTransformerConfig",
+    "ProgressiveLoopGate",
     "RMSNorm",
     "SelfSpeculativeDecoder",
     "SpeculativeDecodeConfig",
@@ -36,6 +55,7 @@ __all__ = [
     "SpeculativeKVCache",
     "SpeculativeStats",
     "VerificationStepResult",
+    "analyze_glm54_scale_profile",
     "exact_speculative_marginal_distribution",
     "expected_acceptance_rate",
     "logits_to_probs",

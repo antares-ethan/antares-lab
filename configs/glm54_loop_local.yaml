@@ -1,0 +1,70 @@
+suite_name: glm54_loop_local
+seed: 42
+
+hardware:
+  device: auto
+  dtype: float32
+
+suite_a:
+  vocab_size: 128
+  hidden_dim: 128
+  num_open_layers: 4
+  num_loop_layers: 5
+  num_close_layers: 4
+  max_loops: 4
+  num_heads: 4
+  num_kv_heads: 2
+  batch_size: 4
+  seq_len: 32
+  weight_scales: [1.0, 2.0, 3.0]
+
+suite_b:
+  vocab_size: 128
+  hidden_dim: 128
+  num_open_layers: 4
+  num_loop_layers: 5
+  num_close_layers: 4
+  num_heads: 4
+  num_kv_heads: 2
+  seq_len: 256
+  window_sizes: [8, 16, 32, 64, 128]
+  train_steps: 24
+  lr: 0.003
+  glm54_reference_window: 4096
+
+suite_c1:
+  vocab_size: 64
+  hidden_dim: 96
+  num_open_layers: 4
+  num_loop_layers: 5
+  num_close_layers: 4
+  num_heads: 4
+  num_kv_heads: 2
+  loop_sliding_window: 32
+  num_train_seqs: 16
+  num_eval_prompts: 6
+  seq_len: 48
+  prompt_len: 16
+  gen_tokens: 24
+  eval_gamma: 4
+  train_steps: 45
+  lr: 0.0035
+
+suite_c2:
+  vocab_size: 256
+  hidden_dim: 1536
+  num_open_layers: 4
+  num_loop_layers: 5
+  num_close_layers: 4
+  num_heads: 16
+  num_kv_heads: 4
+  loop_sliding_window: 32
+  prompt_len: 32
+  gen_tokens: 24
+  gammas: [1, 2, 4, 6, 8]
+  warmup_runs: 1
+  timed_runs: 3
+
+outputs:
+  json_path: benchmarks/results/glm54_loop_local.json
+  chart_path: docs/glm54_loop_transformer_analysis.png

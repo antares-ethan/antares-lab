@@ -1,0 +1,71 @@
+suite_name: glm54_loop_cuda
+seed: 42
+
+hardware:
+  device: cuda
+  dtype: float16
+
+suite_a:
+  vocab_size: 256
+  hidden_dim: 256
+  num_open_layers: 13
+  num_loop_layers: 14
+  num_close_layers: 12
+  max_loops: 4
+  num_heads: 8
+  num_kv_heads: 2
+  batch_size: 4
+  seq_len: 64
+  weight_scales: [1.0, 2.0, 3.0]
+
+suite_b:
+  vocab_size: 256
+  hidden_dim: 256
+  num_open_layers: 13
+  num_loop_layers: 14
+  num_close_layers: 12
+  num_heads: 8
+  num_kv_heads: 2
+  seq_len: 1024
+  window_sizes: [32, 64, 128, 256, 512]
+  train_steps: 30
+  lr: 0.0025
+  glm54_reference_window: 4096
+
+suite_c1:
+  vocab_size: 128
+  hidden_dim: 192
+  num_open_layers: 13
+  num_loop_layers: 14
+  num_close_layers: 12
+  num_heads: 6
+  num_kv_heads: 2
+  loop_sliding_window: 64
+  num_train_seqs: 24
+  num_eval_prompts: 8
+  seq_len: 64
+  prompt_len: 20
+  gen_tokens: 32
+  eval_gamma: 6
+  train_steps: 60
+  lr: 0.0025
+
+suite_c2:
+  # Exact 1/2-depth GLM-5.4 topology (39 physical -> 53 effective layers) at D=3072 FP16
+  vocab_size: 1024
+  hidden_dim: 3072
+  num_open_layers: 13
+  num_loop_layers: 14
+  num_close_layers: 12
+  num_heads: 24
+  num_kv_heads: 6
+  loop_sliding_window: 128
+  prompt_len: 128
+  gen_tokens: 64
+  gammas: [1, 2, 4, 6, 8]
+  warmup_runs: 2
+  timed_runs: 5
+
+outputs:
+  json_path: benchmarks/results/glm54_loop_cuda.json
+  chart_path: docs/glm54_loop_transformer_analysis_cuda.png

@@ -176,6 +176,33 @@ def _cmd_bench_spec_tts(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_bench_loop(args: argparse.Namespace) -> int:
+    from antares_lab.generative.speculative.loop_benchmark import (
+        load_loop_benchmark_config,
+        run_loop_transformer_benchmark,
+    )
+
+    cfg = load_loop_benchmark_config(args.config)
+    report = run_loop_transformer_benchmark(
+        cfg,
+        device_override=args.device,
+        generate_plots=not args.no_plots,
+        base_dir=Path(args.root_dir) if args.root_dir else None,
+    )
+    hw = report.hardware
+    print(
+        f"Suite: {report.suite_name} | Device: {hw['device_name']} | "
+        f"PyTorch {hw['torch_version']} ({hw['dtype']})"
+    )
+    print("\n### Suite B · Cross-Loop Hybrid KV Sharing Frontier\n")
+    print(report.to_markdown_suite_b())
+    print("\n### Suite C1 · Self-Distillation Alignment (1-Loop Full vs Post-Loop-1 Exit)\n")
+    print(report.to_markdown_suite_c1())
+    print("\n### Suite C2 · Real Wall-Clock Loop-Depth Self-Speculation\n")
+    print(report.to_markdown_suite_c2())
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="antares-lab",
@@ -287,6 +314,25 @@ def build_parser() -> argparse.ArgumentParser:
         "--root-dir", default=None, help="Output base directory (default: CWD)."
     )
     p_spec_tts.set_defaults(func=_cmd_bench_spec_tts)
+
+    p_loop = sub.add_parser(
+        "bench-loop",
+        help=(
+            "Run the GLM-5.4 Loop Transformer 48h empirical benchmark "
+            "(Progressive Gated Depth x Hybrid Loop KV x Loop-Depth Self-Speculation)."
+        ),
+    )
+    p_loop.add_argument(
+        "--config",
+        default="configs/glm54_loop_local.yaml",
+        help="Path to YAML Loop Transformer benchmark configuration.",
+    )
+    p_loop.add_argument(
+        "--device", default=None, help="Override config device (auto/cuda/mps/cpu)."
+    )
+    p_loop.add_argument("--no-plots", action="store_true", help="Skip PNG chart generation.")
+    p_loop.add_argument("--root-dir", default=None, help="Output base directory (default: CWD).")
+    p_loop.set_defaults(func=_cmd_bench_loop)
 
     return parser
 
