@@ -231,6 +231,12 @@ source .venv/bin/activate
 uv pip install -e ".[dev]"
 ```
 
+### Install as an Agent Skill
+
+```sh
+npx skills add antares-ethan/antares-lab --skill antares-lab
+```
+
 ### Reproduce All Six Benchmarks via CLI
 
 ```bash

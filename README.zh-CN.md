@@ -208,6 +208,14 @@
 
 ## 快速开始
 
+### 作为 Agent Skill 安装
+
+```sh
+npx skills add antares-ethan/antares-lab --skill antares-lab
+```
+
+### 本地安装与 CLI 复现
+
 ```bash
 uv venv --python 3.12 .venv
 source .venv/bin/activate

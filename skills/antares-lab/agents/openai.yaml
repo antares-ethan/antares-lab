@@ -1,0 +1,4 @@
+interface:
+  display_name: "Antares Lab"
+  short_description: "Run local PyTorch LLM/VLM inference optimization, speculative decoding, and rec-agent benchmarks"
+  default_prompt: "Use $antares-lab to run or inspect a local PyTorch optimization benchmark (Sink-KIVI KV quantization, NSA sparse attention, DivMerge vision pruning, SpecTTS/Loop self-speculative decoding, or generative rec-agent) and analyze latency, memory, and fidelity trade-offs."
