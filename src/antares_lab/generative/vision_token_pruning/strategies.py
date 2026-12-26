@@ -294,11 +294,33 @@ class DivMergePruner(BaseVisionTokenPruner):
         *,
         attention_scores: torch.Tensor | None = None,
         spatial_shape: tuple[int, int] | None = None,
+        prior_token_weights: torch.Tensor | None = None,
     ) -> PruningOutput:
         batch_size, seq_len, hidden_dim = validate_vision_tokens(tokens)
         kept_k = budget.resolve_num_tokens(seq_len)
+
+        prior_w: torch.Tensor | None = None
+        if prior_token_weights is not None:
+            prior_w = prior_token_weights.to(device=tokens.device, dtype=torch.float32)
+            if prior_w.shape != (batch_size, seq_len):
+                raise ValueError(
+                    f"prior_token_weights shape {tuple(prior_w.shape)} must match "
+                    f"(B, N)=({batch_size}, {seq_len})."
+                )
+            if not torch.isfinite(prior_w).all() or bool((prior_w <= 0.0).any().item()):
+                raise ValueError("prior_token_weights must be strictly positive and finite.")
+
         if kept_k == seq_len:
-            return build_identity_output(tokens)
+            out = build_identity_output(tokens)
+            if prior_w is not None:
+                return PruningOutput(
+                    tokens=out.tokens,
+                    kept_indices=out.kept_indices,
+                    token_weights=prior_w.clone(),
+                    merge_map=out.merge_map,
+                    stats=out.stats,
+                )
+            return out
 
         device = tokens.device
         orig_dtype = tokens.dtype
@@ -424,14 +446,22 @@ class DivMergePruner(BaseVisionTokenPruner):
         scaled_sim = ((max_sim - self.merge_threshold) / denom).clamp(0.0, 1.0)
         merge_weights = self.merge_alpha * scaled_sim * merge_mask.to(torch.float32)  # (B, M)
 
-        accum_tokens = kept_tokens.clone()  # (B, K, D)
-        accum_weights = torch.ones((batch_size, kept_k), device=device, dtype=torch.float32)
+        if prior_w is not None:
+            anchor_base_w = torch.gather(prior_w, dim=1, index=kept_indices)  # (B, K)
+            pruned_prior_w = torch.gather(prior_w, dim=1, index=pruned_indices)  # (B, M)
+            accum_weights = anchor_base_w.clone()
+            accum_tokens = kept_tokens * anchor_base_w.unsqueeze(-1)
+            effective_merge_w = merge_weights * pruned_prior_w
+        else:
+            accum_tokens = kept_tokens.clone()  # (B, K, D)
+            accum_weights = torch.ones((batch_size, kept_k), device=device, dtype=torch.float32)
+            effective_merge_w = merge_weights
 
         if self.merge_alpha > 0.0:
-            weighted_pruned = pruned_tokens * merge_weights.unsqueeze(-1)  # (B, M, D)
+            weighted_pruned = pruned_tokens * effective_merge_w.unsqueeze(-1)  # (B, M, D)
             anchor_idx_exp = nearest_anchor.unsqueeze(-1).expand(-1, -1, hidden_dim)
             accum_tokens.scatter_add_(dim=1, index=anchor_idx_exp, src=weighted_pruned)
-            accum_weights.scatter_add_(dim=1, index=nearest_anchor, src=merge_weights)
+            accum_weights.scatter_add_(dim=1, index=nearest_anchor, src=effective_merge_w)
 
         merged_tokens = (accum_tokens / accum_weights.unsqueeze(-1).clamp_min(1e-6)).to(orig_dtype)
 
