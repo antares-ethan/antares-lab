@@ -336,14 +336,29 @@ def _split_packed_tokens(
     return chunks, batch_size, hidden_dim, device, dtype
 
 
-def _compute_spectral_entropy(x_fp32: torch.Tensor) -> float:
+def _compute_spectral_entropy(
+    x_fp32: torch.Tensor,
+    *,
+    max_spectral_samples: int = 128,
+) -> float:
     """Compute normalized von Neumann spectral entropy in ``[0, 1]`` for ``(B, N, D)`` tokens.
 
     Uses the smaller of the token Gram matrix ``(N x N)`` or feature covariance ``(D x D)``
     on L2-normalized token directions so complexity is invariant to global activation scale
-    and remains fast across CPU, MPS, and CUDA backends.
+    and remains fast across CPU, MPS, and CUDA backends. For high-resolution slices where
+    ``min(N, D) > max_spectral_samples``, deterministically subsamples ``max_spectral_samples``
+    evenly spaced patches so eigendecomposition stays ``O(1)`` (<1 ms) with exact CPU/MPS parity.
     """
     batch_size, num_tokens, hidden_dim = x_fp32.shape
+    if num_tokens > max_spectral_samples and hidden_dim > max_spectral_samples:
+        sample_idx = (
+            torch.linspace(0, num_tokens - 1, steps=max_spectral_samples, device=x_fp32.device)
+            .round()
+            .long()
+        )
+        x_fp32 = x_fp32.index_select(dim=1, index=sample_idx)
+        num_tokens = max_spectral_samples
+
     rank_cap = min(num_tokens, hidden_dim)
     if rank_cap <= 1:
         return 0.0
@@ -359,11 +374,12 @@ def _compute_spectral_entropy(x_fp32: torch.Tensor) -> float:
     else:
         gram = torch.bmm(x_unit.transpose(1, 2), x_unit)  # (B, D, D)
     gram_cpu = gram.detach().to(device="cpu", dtype=torch.float32)
+    active_counts_cpu = nonzero_mask.sum(dim=-1).detach().to(device="cpu")
 
     entropies: list[float] = []
     max_entropy = math.log(float(rank_cap))
     for b in range(batch_size):
-        active_tokens = float(nonzero_mask[b].sum().item())
+        active_tokens = float(active_counts_cpu[b].item())
         if active_tokens <= 1.0:
             entropies.append(0.0)
             continue
@@ -700,9 +716,11 @@ class EntropyDynamicBudgetAllocator:
         if num_slices <= 1:
             return [1.0] * num_slices
 
-        # Stack to (B, M, D) and compute mean cosine matrix across batch -> (M, M)
+        # Stack to (B, M, D) and compute mean cosine matrix across batch -> (M, M) on CPU once
         stacked = torch.stack(list(pooled_dirs), dim=1)  # (B, M, D)
-        sim_mat = torch.bmm(stacked, stacked.transpose(1, 2)).mean(dim=0).clamp(-1.0, 1.0)
+        sim_mat_cpu = (
+            torch.bmm(stacked, stacked.transpose(1, 2)).mean(dim=0).clamp(-1.0, 1.0).detach().cpu()
+        )
 
         thresh = self.config.novelty_threshold
         denom = max(1.0 - thresh, 1e-6)
@@ -712,9 +730,9 @@ class EntropyDynamicBudgetAllocator:
                 if i == 0:
                     novelties.append(1.0)
                     continue
-                max_sim = float(sim_mat[i, :i].max().item())
+                max_sim = float(sim_mat_cpu[i, :i].max().item())
             else:
-                others = [float(sim_mat[i, j].item()) for j in range(num_slices) if j != i]
+                others = [float(sim_mat_cpu[i, j].item()) for j in range(num_slices) if j != i]
                 max_sim = max(others)
 
             excess = max(0.0, min(1.0, (max_sim - thresh) / denom))

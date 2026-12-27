@@ -1,0 +1,50 @@
+# Local PyTorch (CUDA / MPS / CPU) Dynamic Multi-Slice & Cross-Layer Progressive VLM Pruning config
+# Executes out-of-the-box via:
+#   python benchmarks/bench_dynamic_progressive_pruning.py --config configs/dynamic_progressive_local.yaml
+
+suite_name: dynamic_progressive_local
+seed: 42
+
+hardware:
+  device: auto           # Priority: cuda -> mps -> cpu
+  dtype: float16         # Automatically falls back to float32 on CPU
+
+tiling_probe:
+  image_sizes_px:
+    - [1120, 1120]
+    - [720, 1280]
+    - [2160, 3840]
+    - [560, 560]
+  tile_max_tokens: 576
+
+workload:
+  dense_grid: [24, 24]    # 576 tokens (dense document / chart page)
+  sparse_grid: [24, 24]   # 576 tokens x 2 (sparse slide + near-duplicate frame)
+  compact_grid: [16, 16]  # 256 tokens (dense code / table crop) -> 1,984 total visual tokens
+  num_probe_queries: 32
+
+suite_a:
+  keep_ratios: [0.15, 0.25, 0.35, 0.50, 0.70]
+  reference_keep_ratio: 0.35
+
+suite_b:
+  num_layers: 16
+  hidden_dim: 1024
+  num_heads: 16
+  mlp_ratio: 4.0
+  num_prefix_tokens: 16
+  num_suffix_tokens: 32
+  final_keep_ratios: [0.15, 0.25, 0.35, 0.50]
+  horizon_ratio: 0.75
+  warmup_runs: 2
+  timed_runs: 5
+
+suite_c:
+  keep_ratios: [0.35, 0.25]
+  group_size: 32
+  num_sink_tokens: 4
+  recent_window: 32
+
+outputs:
+  json_path: benchmarks/results/dynamic_progressive_local.json
+  chart_path: docs/dynamic_progressive_vlm_frontier.png

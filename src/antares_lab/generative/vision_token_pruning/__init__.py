@@ -19,6 +19,16 @@ from antares_lab.generative.vision_token_pruning.dynamic_budget import (
     plan_dynamic_image_slices,
     waterfill_integer_allocation,
 )
+from antares_lab.generative.vision_token_pruning.dynamic_progressive_benchmark import (
+    CoDesignKVRecord,
+    DynamicBudgetSweepRecord,
+    DynamicProgressiveBenchmarkReport,
+    ProgressiveScheduleRecord,
+    SliceAllocationBreakdownRecord,
+    load_dynamic_progressive_config,
+    render_dynamic_progressive_chart,
+    run_dynamic_progressive_benchmark,
+)
 from antares_lab.generative.vision_token_pruning.hf_hook import HuggingFaceVisionPrunerHook
 from antares_lab.generative.vision_token_pruning.progressive_scheduler import (
     DecayCurve,
@@ -54,9 +64,12 @@ __all__ = [
     "AttentionSaliencyPruner",
     "BaseVisionTokenPruner",
     "BudgetAllocationResult",
+    "CoDesignKVRecord",
     "DecayCurve",
     "DivMergePruner",
     "DynamicBudgetConfig",
+    "DynamicBudgetSweepRecord",
+    "DynamicProgressiveBenchmarkReport",
     "EntropyDynamicBudgetAllocator",
     "FidelityMetrics",
     "HuggingFaceVisionPrunerHook",
@@ -69,10 +82,12 @@ __all__ = [
     "ProgressivePrefillBlock",
     "ProgressivePrefillOutput",
     "ProgressiveScheduleConfig",
+    "ProgressiveScheduleRecord",
     "ProgressiveStageSpec",
     "ProgressiveVLMPrefillStack",
     "PruningOutput",
     "SchedulePreset",
+    "SliceAllocationBreakdownRecord",
     "SliceComplexityMetrics",
     "StructuredVisualScene",
     "TokenBudget",
@@ -86,6 +101,9 @@ __all__ = [
     "evaluate_representation_fidelity",
     "generate_multi_image_workload",
     "generate_structured_visual_scene",
+    "load_dynamic_progressive_config",
     "plan_dynamic_image_slices",
+    "render_dynamic_progressive_chart",
+    "run_dynamic_progressive_benchmark",
     "waterfill_integer_allocation",
 ]

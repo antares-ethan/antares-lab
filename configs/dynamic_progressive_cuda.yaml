@@ -1,0 +1,52 @@
+# Scaled NVIDIA CUDA (A100 / H100 / B200) Dynamic Multi-Slice & Progressive VLM Pruning config
+# Targets a 7B-class VLM decoder (28L, D=3584, H=28, FP16) with 3,648 visual tokens across
+# four heterogeneous high-resolution image slices + Sink-KIVI 4-bit/2-bit KV co-design.
+# Usage on a user-provisioned CUDA host:
+#   bash benchmarks/cloud_gpu/run_dynamic_progressive_h100.sh
+
+suite_name: dynamic_progressive_cuda
+seed: 42
+
+hardware:
+  device: cuda           # Requires NVIDIA CUDA GPU; change to cuda:0 or auto if desired
+  dtype: float16         # Native FP16 Tensor Core execution on Ampere / Hopper / Blackwell
+
+tiling_probe:
+  image_sizes_px:
+    - [1400, 1400]
+    - [1080, 1920]
+    - [2160, 3840]
+    - [896, 896]
+  tile_max_tokens: 1024
+
+workload:
+  dense_grid: [32, 32]    # 1,024 tokens (4K dense document / chart tile)
+  sparse_grid: [32, 32]   # 1,024 tokens x 2 (sparse slide + duplicate video frame)
+  compact_grid: [24, 24]  # 576 tokens (dense code/table crop) -> 3,648 total visual tokens
+  num_probe_queries: 48
+
+suite_a:
+  keep_ratios: [0.15, 0.25, 0.35, 0.50, 0.70]
+  reference_keep_ratio: 0.35
+
+suite_b:
+  num_layers: 28
+  hidden_dim: 3584
+  num_heads: 28
+  mlp_ratio: 3.5
+  num_prefix_tokens: 32
+  num_suffix_tokens: 64
+  final_keep_ratios: [0.15, 0.25, 0.35, 0.50]
+  horizon_ratio: 0.75
+  warmup_runs: 3
+  timed_runs: 8
+
+suite_c:
+  keep_ratios: [0.35, 0.25]
+  group_size: 64
+  num_sink_tokens: 4
+  recent_window: 64
+
+outputs:
+  json_path: benchmarks/results/dynamic_progressive_cuda.json
+  chart_path: docs/dynamic_progressive_vlm_frontier_cuda.png
