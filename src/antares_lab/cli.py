@@ -203,6 +203,38 @@ def _cmd_bench_loop(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_bench_vlm_dynamic(args: argparse.Namespace) -> int:
+    from antares_lab.generative.vision_token_pruning.dynamic_progressive_benchmark import (
+        load_dynamic_progressive_config,
+        run_dynamic_progressive_benchmark,
+    )
+
+    cfg = load_dynamic_progressive_config(args.config)
+    report = run_dynamic_progressive_benchmark(
+        cfg,
+        device_override=args.device,
+        generate_plots=not args.no_plots,
+        base_dir=Path(args.root_dir) if args.root_dir else None,
+    )
+    hw = report.hardware
+    tp = report.tiling_plan_summary
+    print(
+        f"Suite: {report.suite_name} | Device: {hw['device_name']} | "
+        f"PyTorch {hw['torch_version']} ({hw['dtype']})"
+    )
+    print(
+        f"Native Tiling Plan: {tp['input_images']} images -> {tp['planned_slices']} slices "
+        f"({tp['thumbnail_slices']} thumbnails, {tp['total_planned_tokens']} tokens)"
+    )
+    print("\n### Suite A · Multi-Image Dynamic vs. Uniform Budget Allocation\n")
+    print(report.to_markdown_suite_a())
+    print("\n### Suite B · Cross-Layer Progressive Prefill Schedules\n")
+    print(report.to_markdown_suite_b())
+    print("\n### Suite C · Multiplicative Progressive Pruning x Sink-KIVI KV Co-Design\n")
+    print(report.to_markdown_suite_c())
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="antares-lab",
@@ -333,6 +365,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_loop.add_argument("--no-plots", action="store_true", help="Skip PNG chart generation.")
     p_loop.add_argument("--root-dir", default=None, help="Output base directory (default: CWD).")
     p_loop.set_defaults(func=_cmd_bench_loop)
+
+    p_vlm_dyn = sub.add_parser(
+        "bench-vlm-dynamic",
+        help=(
+            "Run the v0.6 Dynamic Multi-Slice Token Budgeting & Cross-Layer Progressive VLM "
+            "Pruning benchmark (Dynamic vs. Uniform, Progressive TTFT/KV, and Sink-KIVI Co-Design)."
+        ),
+    )
+    p_vlm_dyn.add_argument(
+        "--config",
+        default="configs/dynamic_progressive_local.yaml",
+        help="Path to YAML dynamic progressive VLM pruning configuration.",
+    )
+    p_vlm_dyn.add_argument(
+        "--device", default=None, help="Override config device (auto/cuda/mps/cpu)."
+    )
+    p_vlm_dyn.add_argument("--no-plots", action="store_true", help="Skip PNG chart generation.")
+    p_vlm_dyn.add_argument("--root-dir", default=None, help="Output base directory (default: CWD).")
+    p_vlm_dyn.set_defaults(func=_cmd_bench_vlm_dynamic)
 
     return parser
 

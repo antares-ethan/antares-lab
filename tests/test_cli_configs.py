@@ -81,6 +81,20 @@ def test_shipped_yaml_configs_are_valid() -> None:
             and "suite_c2" in loop_cfg
         )
 
+    for vlm_rel, expected_dev in (
+        ("configs/dynamic_progressive_local.yaml", "auto"),
+        ("configs/dynamic_progressive_cuda.yaml", "cuda"),
+    ):
+        vlm_cfg = load_yaml_config(REPO_ROOT / vlm_rel)
+        assert vlm_cfg["hardware"]["device"] == expected_dev
+        assert (
+            "tiling_probe" in vlm_cfg
+            and "workload" in vlm_cfg
+            and "suite_a" in vlm_cfg
+            and "suite_b" in vlm_cfg
+            and "suite_c" in vlm_cfg
+        )
+
 
 def test_cli_info_command(capsys: object) -> None:
     code = cli_main(["info", "--device", "cpu"])
@@ -145,8 +159,8 @@ def test_cli_bench_smoke_cpu_with_plots(tmp_path: Path) -> None:
     assert len(parsed["records"]) == 4 * 3
 
 
-def test_top_level_v05_exports_and_version() -> None:
-    assert antares_lab.__version__ == "0.5.0"
+def test_top_level_v06_exports_and_version() -> None:
+    assert antares_lab.__version__ == "0.6.0"
     required = {
         "NSA_PRESETS",
         "BranchGateMLP",
@@ -218,6 +232,28 @@ def test_top_level_v05_exports_and_version() -> None:
         "prm_beam_select",
         "score_candidate",
         "weighted_majority_vote",
+        # v0.6 Dynamic Multi-Slice Budgeting & Cross-Layer Progressive VLM Pruning exports
+        "BudgetAllocationResult",
+        "DecayCurve",
+        "DynamicBudgetConfig",
+        "EntropyDynamicBudgetAllocator",
+        "LayerPruningTrace",
+        "MultiSlicePruningOutput",
+        "MultiSliceVisionPruner",
+        "MultiSliceVisualWorkload",
+        "ProgressivePrefillBlock",
+        "ProgressivePrefillOutput",
+        "ProgressiveScheduleConfig",
+        "ProgressiveStageSpec",
+        "ProgressiveVLMPrefillStack",
+        "SchedulePreset",
+        "SliceComplexityMetrics",
+        "VisualSliceSpec",
+        "build_progressive_schedule",
+        "compute_native_resolution_grid",
+        "generate_multi_image_workload",
+        "plan_dynamic_image_slices",
+        "waterfill_integer_allocation",
     }
     assert required.issubset(set(antares_lab.__all__))
     layer = antares_lab.build_sparse_attention(
@@ -253,6 +289,109 @@ def test_top_level_v05_exports_and_version() -> None:
     assert dec.selected_answer == "42"
     budgets = antares_lab.allocate_compute_optimal_budget([0.1, 0.5, 0.9], total_budget=18)
     assert sum(budgets) == 18 and budgets[0] <= budgets[1] <= budgets[2]
+
+    # v0.6 top-level smoke check
+    tiles = antares_lab.plan_dynamic_image_slices([(560, 560), (1120, 1120)], tile_max_tokens=576)
+    assert len(tiles) >= 2
+    wl = antares_lab.generate_multi_image_workload(
+        batch_size=1,
+        hidden_dim=32,
+        dense_grid=(6, 6),
+        sparse_grid=(6, 6),
+        compact_grid=(4, 4),
+        num_probe_queries=4,
+        seed=42,
+    )
+    alloc = antares_lab.EntropyDynamicBudgetAllocator().allocate(
+        wl.tokens, wl.slices, total_budget=antares_lab.TokenBudget(keep_ratio=0.5)
+    )
+    assert sum(alloc.allocations) == alloc.total_allocated_tokens
+    sched = antares_lab.build_progressive_schedule(
+        num_layers=4, final_keep_ratio=0.5, preset="hybrid_dynamic_pyramid"
+    )
+    vlm_stack = antares_lab.ProgressiveVLMPrefillStack(
+        num_layers=4, hidden_dim=32, num_heads=4, mlp_ratio=2.0
+    ).eval()
+    vlm_out = vlm_stack(
+        wl.tokens,
+        text_prefix=torch.randn(1, 4, 32),
+        text_suffix=torch.randn(1, 6, 32),
+        schedule=sched,
+        slices=wl.slices,
+    )
+    assert vlm_out.vision_states.shape[1] < wl.tokens.shape[1]
+
+
+def test_cli_bench_vlm_dynamic_smoke_cpu_with_plot(tmp_path: Path, capsys: object) -> None:
+    mini_cfg = {
+        "suite_name": "dynamic_progressive_cli_smoke_cpu",
+        "seed": 42,
+        "hardware": {"device": "cpu", "dtype": "float32"},
+        "tiling_probe": {
+            "image_sizes_px": [[560, 560], [1120, 1120]],
+            "tile_max_tokens": 576,
+        },
+        "workload": {
+            "dense_grid": [6, 6],
+            "sparse_grid": [6, 6],
+            "compact_grid": [4, 4],
+            "num_probe_queries": 4,
+        },
+        "suite_a": {
+            "keep_ratios": [0.25, 0.50],
+            "reference_keep_ratio": 0.50,
+        },
+        "suite_b": {
+            "num_layers": 4,
+            "hidden_dim": 32,
+            "num_heads": 4,
+            "mlp_ratio": 2.0,
+            "num_prefix_tokens": 4,
+            "num_suffix_tokens": 6,
+            "final_keep_ratios": [0.25, 0.50],
+            "horizon_ratio": 0.75,
+            "warmup_runs": 1,
+            "timed_runs": 1,
+        },
+        "suite_c": {
+            "keep_ratios": [0.50, 0.25],
+            "group_size": 8,
+            "num_sink_tokens": 2,
+            "recent_window": 8,
+        },
+        "outputs": {
+            "json_path": "out/dynamic_progressive.json",
+            "chart_path": "out/dynamic_progressive.png",
+        },
+    }
+    cfg_path = tmp_path / "mini_vlm_dynamic.yaml"
+    cfg_path.write_text(yaml.safe_dump(mini_cfg), encoding="utf-8")
+
+    code = cli_main(
+        [
+            "bench-vlm-dynamic",
+            "--config",
+            str(cfg_path),
+            "--device",
+            "cpu",
+            "--root-dir",
+            str(tmp_path),
+        ]
+    )
+    assert code == 0
+    captured = capsys.readouterr()  # type: ignore[attr-defined]
+    assert "Suite A" in captured.out
+    assert "Suite B" in captured.out
+    assert "Suite C" in captured.out
+
+    json_out = tmp_path / "out" / "dynamic_progressive.json"
+    chart_out = tmp_path / "out" / "dynamic_progressive.png"
+    assert json_out.exists()
+    assert chart_out.exists() and chart_out.stat().st_size > 10_000
+    parsed = json.loads(json_out.read_text(encoding="utf-8"))
+    assert len(parsed["suite_a_sweep"]) == 2 * 5
+    assert len(parsed["suite_b_progressive"]) == 1 + 2 * 4
+    assert len(parsed["suite_c_codesign"]) == 8
 
 
 def test_cli_bench_spec_tts_smoke_cpu_with_plot(tmp_path: Path, capsys: object) -> None:

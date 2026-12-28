@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "antares-lab"
-version = "0.5.0"
-description = "Open-source Model Optimization Research Lab: Layer-Skip Self-Speculative Decoding & PRM Test-Time Compute Scaling (SpecTTS), Native Sparse Attention (NSA), VLM vision token pruning (DivMerge), sink-aware asymmetric KV-cache quantization (Sink-KIVI), GRPO RL post-training, and million-scale end-to-end generative recommendation agents (RQ-VAE + CSR/Bitset Prefix-Trie + ETEGRec + Sink-KIVI + GRPO)."
+version = "0.6.0"
+description = "Open-source Model Optimization Research Lab: Dynamic Multi-Slice & Cross-Layer Progressive VLM Pruning (DivMerge x Sink-KIVI), Layer-Skip Self-Speculative Decoding & PRM Test-Time Scaling (SpecTTS), Loop Transformer Analysis, Native Sparse Attention (NSA), Sink-KIVI KV Quantization, GRPO RL, and Million-Scale Generative Rec-Agents."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
@@ -20,6 +20,8 @@ keywords = [
   "native-sparse-attention",
   "long-context",
   "vision-token-pruning",
+  "progressive-pruning",
+  "dynamic-resolution",
   "token-merging",
   "kv-cache-quantization",
   "generative-recommendation",

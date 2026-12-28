@@ -44,6 +44,7 @@ All `antares-lab bench*` subcommands accept `--config <path>`, `--device <auto|c
 | :--- | :--- | :--- | :--- | :--- |
 | Device & PyTorch probe | `antares-lab info` | — | — | — |
 | VLM vision token pruning & `DivMerge` Pareto + retention map | `antares-lab bench` | `configs/local_mps.yaml` | `configs/cuda_a100_7b.yaml` | `benchmarks/bench_vision_pruning.py` |
+| Dynamic multi-slice VLM budgeting & cross-layer progressive pruning x `Sink-KIVI` (`v0.6`) | `antares-lab bench-vlm-dynamic` | `configs/dynamic_progressive_local.yaml` | `configs/dynamic_progressive_cuda.yaml` | `benchmarks/bench_dynamic_progressive_pruning.py` |
 | `Sink-KIVI` 2/4/8-bit KV quantization & `DivMerge x Sink-KIVI` frontier | `antares-lab bench-kv` | `configs/kv_quant_local.yaml` | — | `benchmarks/bench_kv_quant.py` |
 | Three-branch `NSA` decode scaling, NIAH & `NSA x Sink-KIVI` co-design | `antares-lab bench-sparse` | `configs/sparse_attn_local.yaml` | `configs/sparse_attn_cuda.yaml` | `benchmarks/bench_sparse_attention.py` |
 | Layer-Skip self-speculative decoding x Neural PRM test-time scaling (`SpecTTS`) | `antares-lab bench-spec-tts` | `configs/spec_tts_local.yaml` | `configs/spec_tts_cuda.yaml` | `benchmarks/bench_spec_tts.py` |
@@ -65,7 +66,7 @@ antares-lab bench-sparse \
 ```
 
 Precomputed local reference outputs live in `benchmarks/results/`:
-`vision_pruning_local.json`, `kv_quant_local.json`, `sparse_attn_local.json`, `spec_tts_local.json`, `glm54_loop_local.json`, `rec_agent_local.json`, and `rec_agent_scale_local.json`.
+`vision_pruning_local.json`, `dynamic_progressive_local.json`, `kv_quant_local.json`, `sparse_attn_local.json`, `spec_tts_local.json`, `glm54_loop_local.json`, `rec_agent_local.json`, and `rec_agent_scale_local.json`.
 
 ## Grounded Python APIs by Track
 
@@ -88,11 +89,10 @@ All top-level symbols below are importable from `antares_lab` or their respectiv
 - Align `Sink-KIVI` `group_size` with NSA `select_block_size` (`G = l'`) to evaluate joint active-token sparsity x quantized KV storage bandwidth reduction.
 
 ### 4. VLM Vision Token Pruning & Progressive Scheduling (`antares_lab.generative.vision_token_pruning`)
-- Core pruners & hooks (top-level exports): `DivMergePruner`, `UniformStridePruner`, `NormSaliencyPruner`, `AttentionSaliencyPruner`, `BaseVisionTokenPruner`, `build_pruner`, `TokenBudget`, `PruningOutput`, `HuggingFaceVisionPrunerHook`.
+- Core pruners, hooks, dynamic multi-slice budgeting & cross-layer progressive scheduling (all top-level exports in `v0.6`):
+  `DivMergePruner`, `UniformStridePruner`, `NormSaliencyPruner`, `AttentionSaliencyPruner`, `BaseVisionTokenPruner`, `build_pruner`, `TokenBudget`, `PruningOutput`, `HuggingFaceVisionPrunerHook`, `VisualSliceSpec`, `DynamicBudgetConfig`, `SliceComplexityMetrics`, `BudgetAllocationResult`, `EntropyDynamicBudgetAllocator`, `MultiSliceVisionPruner`, `MultiSlicePruningOutput`, `MultiSliceVisualWorkload`, `plan_dynamic_image_slices`, `compute_native_resolution_grid`, `waterfill_integer_allocation`, `generate_multi_image_workload`, `ProgressiveStageSpec`, `ProgressiveScheduleConfig`, `ProgressivePrefillBlock`, `ProgressiveVLMPrefillStack`, `ProgressivePrefillOutput`, `LayerPruningTrace`, `build_progressive_schedule`.
 - Valid `STRATEGY_REGISTRY` names: `uniform_stride`, `norm_saliency`, `attention_saliency`, `div_merge`.
 - Workload & memory helpers (from `antares_lab.generative.vision_token_pruning`): `estimate_kv_cache_mb`, `evaluate_representation_fidelity`, `VLMPrefillStack`, `generate_structured_visual_scene`.
-- Dynamic multi-slice budgeting & cross-layer progressive pruning (from `antares_lab.generative.vision_token_pruning`):
-  `DynamicBudgetConfig`, `EntropyDynamicBudgetAllocator`, `MultiSliceVisionPruner`, `plan_dynamic_image_slices`, `compute_native_resolution_grid`, `waterfill_integer_allocation`, `ProgressiveScheduleConfig`, `ProgressiveVLMPrefillStack`, `build_progressive_schedule`.
 
 ### 5. Self-Speculative Decoding & Loop Transformer (`antares_lab.generative.speculative`)
 - Layer-Skip Self-Speculative Decoding (zero auxiliary model):
@@ -114,11 +114,12 @@ All top-level symbols below are importable from `antares_lab` or their respectiv
 ## Architecture Docs & Cloud GPU Templates
 
 - Bilingual architecture RFCs and reports live in `docs/architecture/`:
+  - `dynamic-progressive-vlm-pruning.md` / `.zh-CN.md`
   - `self-speculative-tts.md` / `.zh-CN.md`
   - `native-sparse-attention.md` / `.zh-CN.md`
   - `generative-rec-agent.md` / `.zh-CN.md`
   - `glm54-loop-transformer-48h-report.md` / `.zh-CN.md`
-- Manual-only CUDA recipes live in `benchmarks/cloud_gpu/` (`run_spec_tts_h100.sh`, `run_rec_agent_scale_h100.sh`, `run_glm54_loop_h100.sh`; see `benchmarks/cloud_gpu/README.md`). Never invoke them unless the user is already on their own provisioned CUDA host and explicitly asks to run them.
+- Manual-only CUDA recipes live in `benchmarks/cloud_gpu/` (`run_dynamic_progressive_h100.sh`, `run_spec_tts_h100.sh`, `run_rec_agent_scale_h100.sh`, `run_glm54_loop_h100.sh`; see `benchmarks/cloud_gpu/README.md`). Never invoke them unless the user is already on their own provisioned CUDA host and explicitly asks to run them.
 
 ## Verification & Quality Gates
 

@@ -19,23 +19,50 @@
 
 ## Overview
 
-**Antares Lab (`v0.5`)** is a structured, hardware-portable research codebase exploring inference efficiency, test-time compute scaling, RL post-training, and million-scale agentic generative recommendation across three interconnected tracks:
+**Antares Lab (`v0.6`)** is a structured, hardware-portable research codebase exploring multimodal inference efficiency, self-speculative decoding, test-time compute scaling, RL post-training, and million-scale agentic generative recommendation across three interconnected tracks:
 
 | Track | Module | Status | Research Focus & Verified Highlights |
 | :--- | :--- | :---: | :--- |
 | **Core** | `antares_lab.core` | Verified | `CUDA → MPS → CPU` device resolver, deterministic seeding, synchronized wall-clock & accelerator memory profiler, JSON/Markdown reporters |
-| **Track 1 × 2 · SpecTTS** | `antares_lab.generative.speculative` + `antares_lab.decision.test_time_scaling` | **v0.5 NEW** | **Zero-Aux-Model Layer-Skip Self-Speculative Decoding × Neural PRM Test-Time Scaling**: exact lossless rejection sampling (**analytical L1 `1.14e-07`, MC TV `0.0086`, 100% greedy exact**), multi-exit self-distillation (**`2.45×`** layer-step savings), **`1.93×` real wall-clock decode speedup** (`106.0 vs 54.9 tok/s`, **0 aux weights**), **Neural PRM Weighted Majority `45.3% → 85.8%`** (`+40.5 pp`, **`0.3 μs/traj`**), **`+12.6 pp`** equal-latency gain + [Architecture Blueprint RFC](docs/architecture/self-speculative-tts.md) |
+| **Track 1 · Dynamic Progressive VLM** | `antares_lab.generative.vision_token_pruning` | **v0.6 NEW** | **Multi-Image Dynamic Slice Budgeting × Cross-Layer Progressive Pruning (`Hybrid Dynamic + Pyramid`)**: Qwen2.5-VL native tiling + 4D entropy water-filling (**`+35.9 pp` FG recall**, **`100%` recall at 50%**, **`9.4×` lower L2 vs Attn**), **`1.48×–1.83×`** real wall-clock TTFT speedup (`-53%` to `-74%` KV, **`90.3%`** FG recall vs `1.7%` FastV collapse), **`6.16×–7.54×` (4-bit)** / **`11.18×` (2-bit)** `Progressive × Sink-KIVI` KV compression (`0.9987` cos) + [Architecture Blueprint RFC](docs/architecture/dynamic-progressive-vlm-pruning.md) |
+| **Track 1 × 2 · SpecTTS & Loop** | `antares_lab.generative.speculative` + `antares_lab.decision.test_time_scaling` | **v0.5** | **Zero-Aux-Model Layer-Skip Self-Speculative Decoding × Neural PRM Test-Time Scaling** (**`1.93×`** wall-clock decode speedup, **100% greedy exact**, analytical L1 `1.14e-07`, **PRM `45.3% → 85.8%`**, **`+12.6 pp`** equal-latency) + **GLM-5.4 Loop Transformer 48h Study** (**`1.48×`** Post-Loop-1 exit speedup, `-26.3%` 1M MLA KV) + [SpecTTS RFC](docs/architecture/self-speculative-tts.md) · [GLM-5.4 Report](docs/architecture/glm54-loop-transformer-48h-report.md) |
 | **Track 3 · Unified Rec-Agent** | `antares_lab.rec_agent` | **v0.4** | **Million-Scale Generative Rec-Agent**: **1M-SID CSR/Bitset Prefix-Trie** (`25.69 MiB`, `26.94 B/item`, **49.6× smaller** than pointer Trie, `5.61 ms` 50K OOS toggle) + **Long-History `rec_agent × Sink-KIVI`** (**5.90× decode speedup**, **3.08×–4.95× KV compression**, **6.7× lower 2-bit L2 error**) + **ETEGRec** alternating joint alignment + **RQ-VAE + GRPO** (**+75% NDCG@10, 100% compliance, 81% cold-start recall**) + [Architecture Blueprint RFC](docs/architecture/generative-rec-agent.md) |
 | **Track 1 · Sparse Attention** | `antares_lab.generative.sparse_attention` | **v0.3** | **Three-Branch Native Sparse Attention (`NSA`)** (overlapping compressed coarse + GQA-shared selected fine blocks + chunked sliding window + sigmoid gate fusion) & **`NSA × Sink-KIVI`** co-design (**3.92× decode speedup at S=4096, 94.4% NIAH recall, 18.21× effective decode KV bandwidth reduction**) + [Architecture Blueprint RFC](docs/architecture/native-sparse-attention.md) |
 | **Track 1 · KV Compression** | `antares_lab.generative.kv_quant` | **v0.2** | **`Sink-KIVI`** asymmetric 2/4/8-bit bit-packed KV-cache quantization (per-channel Key + per-token Value + FP16 sink/recent protection) & **`DivMerge × Sink-KIVI`** co-design (**12.56× KV at 0.9991 cos**, up to **20.21× KV**) |
-| **Track 1 · Generative Efficiency** | `antares_lab.generative.vision_token_pruning` | **v0.1** | Training-free VLM vision token pruning & **`DivMerge`** (MMR diversity + weighted cosine residual merging) + drop-in HuggingFace hook (**3.01× E2E speedup, −75% KV, 0.997 query cos**) |
-| **Track 2 · Decision & RL** | `antares_lab.decision` | **v0.1–v0.5** | Typed `TrajectoryBatch` / `PolicyOptimizer` contracts, critic-free **`GRPOOptimizer`** (group-relative advantages, Dr. GRPO, Schulman-$k_3$ KL, DAPO Clip-Higher), and **`ProcessRewardScorer`** PRM test-time verifier |
+| **Track 2 · Decision & RL** | `antares_lab.decision` | **v0.1–v0.6** | Typed `TrajectoryBatch` / `PolicyOptimizer` contracts, critic-free **`GRPOOptimizer`** (group-relative advantages, Dr. GRPO, Schulman-$k_3$ KL, DAPO Clip-Higher), and **`ProcessRewardScorer`** PRM test-time verifier |
 
 Everything runs out-of-the-box on **local PyTorch backends (`MPS` / `CPU`)** and scales directly to **NVIDIA CUDA (`A100` / `H100` / `B200`)** via declarative YAML configs & `benchmarks/cloud_gpu/` recipes.
 
 ---
 
-## 1. Layer-Skip Self-Speculative Decoding × PRM Test-Time Scaling (`SpecTTS`) — v0.5
+## 1. Dynamic Multi-Slice Budgeting & Cross-Layer Progressive VLM Pruning — v0.6
+
+> Full 4D complexity derivation, active-set water-filling & Hamilton rounding invariants, $O(T_{\text{suffix}} \cdot S)$ cross-attention extraction, cumulative `DivMerge` mass conservation & H100 7B-class scaling recipe: **[Architecture Blueprint RFC (English)](docs/architecture/dynamic-progressive-vlm-pruning.md)** | **[架构蓝图 RFC (简体中文)](docs/architecture/dynamic-progressive-vlm-pruning.zh-CN.md)**
+
+Multi-image and high-resolution tiled VLM prompts mix dense OCR/code crops with low-entropy slides and redundant frames. Uniform pruning wastes budget on sparse slices, while single-shot early-layer attention pruning (`FastV`) collapses on heterogeneous scenes (**`1.6%–1.9%`** foreground recall). `antares_lab.generative.vision_token_pruning` (`v0.6`) unifies three training-free mechanisms:
+
+1. **Native-Resolution Tiling & 4D Entropy-Aware Water-Filling (`EntropyDynamicBudgetAllocator`)**: Profiles each slice via bounded-rank von Neumann spectral entropy ($M_{\text{cap}}=128$, `<1 ms`), 2D spatial variation, causal thresholded inter-slice novelty ($\tau=0.65$), and query relevance, then solves exact constrained integer budgets (`waterfill_integer_allocation`, $\sum k_i = K_{\text{total}}$). At `35%` global keep, `Dense Code` keeps **`100%`** and `Dense Doc` keeps **`57%`** while `Sparse Slide` drops to **`14%`** and `Dup Frame` drops to **`5%`**.
+2. **Cross-Layer Progressive Prefill (`ProgressiveVLMPrefillStack` + `Hybrid Dynamic + Pyramid`)**: Trims redundant slices pre-layer-0, then executes mid-layer progressive reductions up to the Information-Horizon cap ($\eta = 0.75$) using $O(T_{\text{suffix}} \cdot S)$ live text-to-vision attention (zero $S^2$ materialization) and **cumulative `DivMergePruner` mass conservation** (`prior_token_weights` + proportional $+\log m_j$).
+3. **Multiplicative `Progressive × Sink-KIVI` Co-Design**: Composes progressive layer-averaged sequence reduction directly with real `uint8` bit-packed `Sink-KIVI` 4-bit/2-bit KV quantization.
+
+<p align="center">
+  <img src="docs/dynamic_progressive_vlm_frontier.png" alt="Antares Lab v0.6 Dynamic Multi-Slice Budgeting & Cross-Layer Progressive VLM Pruning Frontier" width="100%" />
+</p>
+
+### Verified v0.6 Multi-Image & Progressive Co-Design Highlights (`benchmarks/results/dynamic_progressive_local.json`)
+
+Reproduce in ~18.5 s via `antares-lab bench-vlm-dynamic --config configs/dynamic_progressive_local.yaml` (PyTorch `2.15.0`, `MPS Backend`, `float16`, `seed=42`; 7B-class CUDA recipe in `benchmarks/cloud_gpu/run_dynamic_progressive_h100.sh`):
+
+| Co-Design Dimension | Verified Metric (`v0.6.0` Measured) | Baseline / Comparison |
+| :--- | :--- | :--- |
+| **Multi-Image Dynamic Budget** (`Suite A`, `1,984` tok) | **`Dynamic + DivMerge`**: **`64.3% / 82.1% / 100.0%`** FG recall at `25%/35%/50%` (**`+31.2 / +35.9 / +34.5 pp`** vs uniform) | `35%` L2 `0.0241` (**`9.4×`** lower than `Dynamic + Attn` `0.2253`); `50%` L2 `0.0003` (**`110×`** lower than uniform) |
+| **Per-Slice Water-Filling** (`35%` global budget) | `Dense Code` **`100%`** · `Dense Doc` **`57%`** · `Sparse Slide` **`14%`** · `Dup Frame` **`5%`** | Uniform keeps `35%` everywhere, starving dense slices and wasting 201 tokens on duplicate frames |
+| **Cross-Layer Progressive Prefill** (`Suite B`, `16L D=1024`, `268.5M`) | **`Hybrid Dynamic + Pyramid`**: **`1.26× / 1.48× / 1.52× / 1.83×`** wall-clock TTFT (`151.5 → 82.9 ms`), **`-39.8%` to `-73.7%` KV**, **`90.3% / 65.4%`** FG recall (`35%/25%`), suffix cos **`1.00000 / 0.99998`** | `FastV` collapses to `1.6%–1.9%` FG recall (`0.975–0.981` cos); `PyramidDrop Flat` gets `39.0% / 16.5%` |
+| **Multiplicative `Progressive × Sink-KIVI`** (`Suite C`) | **`Hybrid 35% + 4-bit`**: **`6.16×`** KV (`127.0 → 20.6 MiB`, **`0.99872`** cos, `90.3%` FG) · **`Hybrid 25% + 4-bit`**: **`7.54×`** (`16.8 MiB`, **`0.99867`** cos) | **`Hybrid 25% + 2-bit`** reaches **`11.18×`** (`11.4 MiB`, `0.96857` cos) |
+
+---
+
+## 2. Layer-Skip Self-Speculative Decoding × PRM Test-Time Scaling (`SpecTTS`) — v0.5
 
 > Full lossless rejection-sampling proof, KV-reuse early-exit rollback invariants, inverted-U throughput law, compute-optimal crossover analysis & Loop-Transformer outlook: **[Architecture Blueprint RFC (English)](docs/architecture/self-speculative-tts.md)** | **[架构蓝图 RFC (简体中文)](docs/architecture/self-speculative-tts.zh-CN.md)**
 
@@ -63,7 +90,7 @@ Reproduce via `antares-lab bench-spec-tts --config configs/spec_tts_local.yaml` 
 
 ---
 
-## 2. Native Sparse Attention (`NSA`) & `Sink-KIVI` Co-Design (`antares_lab.generative.sparse_attention`) — v0.3
+## 3. Native Sparse Attention (`NSA`) & `Sink-KIVI` Co-Design (`antares_lab.generative.sparse_attention`) — v0.3
 
 > Full mathematical causality invariants, GQA hardware tiling, `G = l'` paged KV-cache alignment & honest scope boundaries: **[Architecture Blueprint RFC (English)](docs/architecture/native-sparse-attention.md)** | **[架构蓝图 RFC (简体中文)](docs/architecture/native-sparse-attention.zh-CN.md)**
 
@@ -110,7 +137,7 @@ Reproduce via `antares-lab bench-sparse --config configs/sparse_attn_local.yaml`
 
 ---
 
-## 3. Million-Scale End-to-End Generative Recommendation Agent (`antares_lab.rec_agent`) — v0.2 → v0.4
+## 4. Million-Scale End-to-End Generative Recommendation Agent (`antares_lab.rec_agent`) — v0.2 → v0.4
 
 > Full industrial system design, 1M CSR/Bitset Trie & ETEGRec co-design measurements, P99 ≤ 80 ms serving latency budget & GRPO reward-hacking playbook: **[Architecture Blueprint RFC (English)](docs/architecture/generative-rec-agent.md)** | **[架构蓝图 RFC (简体中文)](docs/architecture/generative-rec-agent.zh-CN.md)**
 
@@ -156,7 +183,7 @@ Reproduce in ~30 seconds with `antares-lab bench-rec --config configs/rec_agent_
 
 ---
 
-## 4. Sink-Aware Asymmetric KV-Cache Quantization & `DivMerge` Co-Design (`antares_lab.generative.kv_quant`) — v0.2
+## 5. Sink-Aware Asymmetric KV-Cache Quantization & `DivMerge` Co-Design (`antares_lab.generative.kv_quant`) — v0.2
 
 LLM/VLM Key caches exhibit persistent **channel-level outliers** while Value caches exhibit **token-level outliers**, and the initial attention-sink tokens absorb >40% of softmax attention mass. `AsymmetricKVQuantizer` implements **real `uint8` bit-packed 2/4/8-bit quantization** (per-channel grouped Keys + per-token grouped Values) with exact FP16 preservation on attention-sink and recent-window tokens — and composes directly with `DivMerge`'s `log(token_weights)` proportional attention.
 
@@ -192,7 +219,7 @@ LLM/VLM Key caches exhibit persistent **channel-level outliers** while Value cac
 
 ---
 
-## 5. Training-Free VLM Vision Token Pruning & `DivMerge` (`antares_lab.generative.vision_token_pruning`) — v0.1
+## 6. Training-Free VLM Vision Token Pruning & `DivMerge` (`antares_lab.generative.vision_token_pruning`) — v0.1
 
 `DivMergePruner` runs a vectorized two-stage training-free compression pass over any visual feature sequence $X \in \mathbb{R}^{B \times N \times D}$:
 1. **Batched Saliency × Cosine-Diversity (MMR) Anchor Selection** combining normalized saliency, cosine novelty, and cluster density.
@@ -237,31 +264,39 @@ uv pip install -e ".[dev]"
 npx skills add antares-ethan/antares-lab --skill antares-lab
 ```
 
-### Reproduce All Six Benchmarks via CLI
+### Reproduce All Eight Benchmarks via CLI
 
 ```bash
 # Inspect resolved accelerator (CUDA -> MPS -> CPU)
 antares-lab info
 
-# 1. SpecTTS Co-Design: Layer-Skip Self-Speculative x Neural PRM Test-Time Scaling (v0.5)
+# 1. Dynamic Multi-Slice Budgeting & Cross-Layer Progressive VLM Pruning x Sink-KIVI (v0.6)
+antares-lab bench-vlm-dynamic --config configs/dynamic_progressive_local.yaml
+
+# 2. GLM-5.4 Loop Transformer 48h Study (Progressive Gating x Hybrid KV x Loop Self-Spec)
+antares-lab bench-loop --config configs/glm54_loop_local.yaml
+
+# 3. SpecTTS Co-Design: Layer-Skip Self-Speculative x Neural PRM Test-Time Scaling (v0.5)
 antares-lab bench-spec-tts --config configs/spec_tts_local.yaml
 
-# 2. Million-Scale Rec-Agent Co-Design: 1M CSR Trie x Sink-KIVI x ETEGRec (v0.4)
+# 4. Million-Scale Rec-Agent Co-Design: 1M CSR Trie x Sink-KIVI x ETEGRec (v0.4)
 antares-lab bench-rec-scale --config configs/rec_agent_scale_local.yaml
 
-# 3. Native Sparse Attention (NSA) Scaling, NIAH & Sink-KIVI Co-Design (v0.3)
+# 5. Native Sparse Attention (NSA) Scaling, NIAH & Sink-KIVI Co-Design (v0.3)
 antares-lab bench-sparse --config configs/sparse_attn_local.yaml
 
-# 4. VLM Vision Token Pruning & DivMerge Pareto + 2D Map
+# 6. VLM Vision Token Pruning & DivMerge Pareto + 2D Map
 antares-lab bench --config configs/local_mps.yaml
 
-# 5. Sink-Aware KV-Cache Quantization & DivMerge x Sink-KIVI Co-Design
+# 7. Sink-Aware KV-Cache Quantization & DivMerge x Sink-KIVI Co-Design
 antares-lab bench-kv --config configs/kv_quant_local.yaml
 
-# 6. End-to-End Generative Recommendation Agent (RQ-VAE -> SFT -> GRPO -> Agent)
+# 8. End-to-End Generative Recommendation Agent (RQ-VAE -> SFT -> GRPO -> Agent)
 antares-lab bench-rec --config configs/rec_agent_local.yaml
 
 # Scale to CUDA A100/H100/B200 clusters (see benchmarks/cloud_gpu/ for cost-bounded scripts)
+antares-lab bench-vlm-dynamic --config configs/dynamic_progressive_cuda.yaml
+antares-lab bench-loop --config configs/glm54_loop_cuda.yaml
 antares-lab bench-spec-tts --config configs/spec_tts_cuda.yaml
 antares-lab bench-rec-scale --config configs/rec_agent_scale_cuda.yaml
 antares-lab bench-sparse --config configs/sparse_attn_cuda.yaml
@@ -276,20 +311,32 @@ import torch
 from antares_lab import (
     CandidateTrajectory,
     DivMergePruner,
+    EntropyDynamicBudgetAllocator,
     HuggingFaceVisionPrunerHook,
     LayerSkipCausalLM,
     LayerSkipSpecConfig,
+    ProgressiveVLMPrefillStack,
     QuantizedKVCache,
     SelfSpeculativeDecoder,
     SpeculativeDecodeConfig,
     TokenBudget,
     allocate_compute_optimal_budget,
     build_kv_quantizer,
+    build_progressive_schedule,
     build_sparse_attention,
+    plan_dynamic_image_slices,
     weighted_majority_vote,
 )
 
-# 1. Layer-Skip Self-Speculative Decoding (Zero Auxiliary Model, Exact Lossless Verification)
+# 1. Dynamic Multi-Slice Budgeting & Cross-Layer Progressive VLM Prefill (v0.6)
+slices = plan_dynamic_image_slices([(560, 560), (1120, 1120)], tile_max_tokens=576)
+sched = build_progressive_schedule(
+    num_layers=8, final_keep_ratio=0.35, preset="hybrid_dynamic_pyramid"
+)
+vlm_stack = ProgressiveVLMPrefillStack(num_layers=8, hidden_dim=256, num_heads=8).eval()
+# vlm_out = vlm_stack(vision_tokens, text_prefix=prefix, text_suffix=suffix, schedule=sched, slices=slices)
+
+# 2. Layer-Skip Self-Speculative Decoding (Zero Auxiliary Model, Exact Lossless Verification)
 spec_model = LayerSkipCausalLM(
     LayerSkipSpecConfig(vocab_size=256, hidden_dim=128, num_layers=8, num_heads=4, exit_layer=3)
 ).eval()
@@ -298,7 +345,7 @@ spec_res = decoder.generate_speculative(
     torch.tensor([1, 2, 3, 4]), max_new_tokens=32, config=SpeculativeDecodeConfig(gamma=5)
 )
 
-# 2. Neural PRM Weighted Majority & Compute-Optimal Budget Allocation
+# 3. Neural PRM Weighted Majority & Compute-Optimal Budget Allocation
 decision = weighted_majority_vote(
     [
         CandidateTrajectory(trajectory_id=0, answer="42", step_scores=(0.96, 0.91, 0.94)),
@@ -308,22 +355,16 @@ decision = weighted_majority_vote(
 )
 per_prompt_n = allocate_compute_optimal_budget([0.1, 0.5, 0.9], total_budget=36, min_budget=2)
 
-# 3. Three-Branch Native Sparse Attention (NSA) drop-in Transformer layer
+# 4. Three-Branch Native Sparse Attention (NSA) drop-in Transformer layer
 nsa = build_sparse_attention("nsa_compact", hidden_dim=256, num_heads=8, num_kv_heads=2)
 out = nsa(torch.randn(2, 512, 256), return_details=True)  # exact causal + sparsity stats
 
-# 4. Vision Token Pruning + Drop-in HuggingFace Hook
+# 5. Vision Token Pruning + Drop-in HuggingFace Hook & Sink-KIVI KV Quantization
 pruner = DivMergePruner(saliency_weight=0.55, merge_threshold=0.35)
 hook = HuggingFaceVisionPrunerHook(
     pruner=pruner, budget=TokenBudget(keep_ratio=0.50), preserve_prefix_tokens=1
 )
-with hook.attach(model.vision_tower):
-    visual_out = model.vision_tower(pixel_values)
-
-# 5. Sink-Aware 4-bit Asymmetric KV-Cache Quantization (bit-packed uint8 storage)
 cache = QuantizedKVCache(build_kv_quantizer("sink_kivi_int4"))
-cache.prefill(k_prefill, v_prefill)  # Preserves attention sinks + recent window in FP16
-cache.append(k_step, v_step)  # Flushes full groups into packed uint8 storage
 ```
 
 ```python
@@ -353,52 +394,64 @@ split = StructuredRecBenchmark().build()
 ```text
 antares-lab/
 ├── configs/
-│   ├── local_mps.yaml              # Vision token pruning local MPS/CPU benchmark
-│   ├── cuda_a100_7b.yaml           # 7B+ VLM CUDA ablation config
-│   ├── kv_quant_local.yaml         # Sink-KIVI & DivMerge co-design benchmark
-│   ├── sparse_attn_local.yaml      # NSA scaling, NIAH & Sink-KIVI co-design benchmark
-│   ├── sparse_attn_cuda.yaml       # Scaled 32-layer 16K CUDA NSA benchmark config
-│   ├── rec_agent_local.yaml        # Local 3-stage RQ-VAE + SFT + GRPO Rec-Agent
-│   ├── rec_agent_cuda.yaml         # Large-scale CUDA Rec-Agent training config
-│   ├── rec_agent_scale_local.yaml  # v0.4 1M CSR Trie x Sink-KIVI x ETEGRec benchmark
-│   ├── rec_agent_scale_cuda.yaml   # Scaled 5M CSR Trie & S=4096 CUDA co-design config
-│   ├── spec_tts_local.yaml         # v0.5 Layer-Skip Self-Spec x Neural PRM TTS benchmark
-│   └── spec_tts_cuda.yaml          # Scaled 7B-class (32L D=4096 FP16) CUDA SpecTTS config
+│   ├── local_mps.yaml                      # Vision token pruning local MPS/CPU benchmark
+│   ├── cuda_a100_7b.yaml                   # 7B+ VLM CUDA ablation config
+│   ├── dynamic_progressive_local.yaml      # v0.6 Multi-image dynamic & progressive VLM benchmark
+│   ├── dynamic_progressive_cuda.yaml       # Scaled 7B-class (28L D=3584 FP16) VLM CUDA config
+│   ├── kv_quant_local.yaml                 # Sink-KIVI & DivMerge co-design benchmark
+│   ├── sparse_attn_local.yaml              # NSA scaling, NIAH & Sink-KIVI co-design benchmark
+│   ├── sparse_attn_cuda.yaml               # Scaled 32-layer 16K CUDA NSA benchmark config
+│   ├── rec_agent_local.yaml                # Local 3-stage RQ-VAE + SFT + GRPO Rec-Agent
+│   ├── rec_agent_cuda.yaml                 # Large-scale CUDA Rec-Agent training config
+│   ├── rec_agent_scale_local.yaml          # v0.4 1M CSR Trie x Sink-KIVI x ETEGRec benchmark
+│   ├── rec_agent_scale_cuda.yaml           # Scaled 5M CSR Trie & S=4096 CUDA co-design config
+│   ├── spec_tts_local.yaml                 # v0.5 Layer-Skip Self-Spec x Neural PRM TTS benchmark
+│   ├── spec_tts_cuda.yaml                  # Scaled 7B-class (32L D=4096 FP16) CUDA SpecTTS config
+│   ├── glm54_loop_local.yaml               # GLM-5.4 Loop Transformer 48h empirical benchmark
+│   └── glm54_loop_cuda.yaml                # Scaled CUDA Loop Transformer benchmark config
 ├── benchmarks/
 │   ├── bench_vision_pruning.py
+│   ├── bench_dynamic_progressive_pruning.py # v0.6 Multi-slice dynamic & progressive VLM suite
 │   ├── bench_kv_quant.py
 │   ├── bench_sparse_attention.py
 │   ├── bench_rec_agent.py
-│   ├── bench_rec_agent_scale.py    # v0.4 Million-scale rec_agent co-design benchmark
-│   ├── bench_spec_tts.py           # v0.5 Layer-Skip Self-Spec x PRM TTS co-design benchmark
-│   ├── cloud_gpu/                  # Plug-and-play H100/A100/B200 scripts (<= $15/run)
-│   └── results/                    # Real verified JSON outputs for all 6 suites
+│   ├── bench_rec_agent_scale.py            # v0.4 Million-scale rec_agent co-design benchmark
+│   ├── bench_spec_tts.py                   # v0.5 Layer-Skip Self-Spec x PRM TTS co-design benchmark
+│   ├── bench_loop_transformer.py           # GLM-5.4 Loop Transformer empirical analysis
+│   ├── cloud_gpu/                          # Plug-and-play H100/A100/B200 scripts (<= $15/run)
+│   └── results/                            # Real verified JSON outputs for all 8 suites
 ├── docs/
-│   ├── spec_tts_frontier.png          # v0.5 Layer-Skip Self-Spec x PRM TTS 4-panel chart
-│   ├── rec_agent_scale_codesign.png   # v0.4 1M CSR Trie x Sink-KIVI x ETEGRec chart
-│   ├── sparse_attention_frontier.png  # NSA decode scaling, NIAH & Sink-KIVI co-design chart
-│   ├── pareto_frontier.png            # DivMerge speedup-fidelity Pareto chart
-│   ├── token_retention_map.png        # 24x24 spatial patch retention & merge map
-│   ├── kv_quant_codesign.png          # Sink-KIVI ablation & 20.2x co-design frontier
-│   ├── rec_agent_ablation.png         # GRPO learning curve & 5-system Rec-Agent ablation
+│   ├── dynamic_progressive_vlm_frontier.png # v0.6 Dynamic multi-slice & progressive VLM 4-panel chart
+│   ├── glm54_loop_transformer_analysis.png  # GLM-5.4 Loop Transformer 48h 4-panel chart
+│   ├── spec_tts_frontier.png                # v0.5 Layer-Skip Self-Spec x PRM TTS 4-panel chart
+│   ├── rec_agent_scale_codesign.png         # v0.4 1M CSR Trie x Sink-KIVI x ETEGRec chart
+│   ├── sparse_attention_frontier.png        # NSA decode scaling, NIAH & Sink-KIVI co-design chart
+│   ├── pareto_frontier.png                  # DivMerge speedup-fidelity Pareto chart
+│   ├── token_retention_map.png              # 24x24 spatial patch retention & merge map
+│   ├── kv_quant_codesign.png                # Sink-KIVI ablation & 20.2x co-design frontier
+│   ├── rec_agent_ablation.png               # GRPO learning curve & 5-system Rec-Agent ablation
 │   └── architecture/
-│       ├── self-speculative-tts.md          # SpecTTS Co-Design RFC (EN, v0.5)
-│       ├── self-speculative-tts.zh-CN.md    # SpecTTS 协同设计 RFC (ZH, v0.5)
-│       ├── native-sparse-attention.md       # NSA & Sink-KIVI Co-Design RFC (EN)
-│       ├── native-sparse-attention.zh-CN.md # NSA 与 Sink-KIVI 协同设计 RFC (ZH)
-│       ├── generative-rec-agent.md          # Industrial Architecture Blueprint RFC (EN, v0.4)
-│       └── generative-rec-agent.zh-CN.md    # 端到端生成式推荐智能体架构蓝图 RFC (ZH, v0.4)
+│       ├── dynamic-progressive-vlm-pruning.md       # Dynamic & Progressive VLM RFC (EN, v0.6)
+│       ├── dynamic-progressive-vlm-pruning.zh-CN.md # 多图动态与渐进式 VLM 剪枝 RFC (ZH, v0.6)
+│       ├── glm54-loop-transformer-48h-report.md     # GLM-5.4 48h Loop Report (EN)
+│       ├── glm54-loop-transformer-48h-report.zh-CN.md # GLM-5.4 48h 复盘报告 (ZH)
+│       ├── self-speculative-tts.md                  # SpecTTS Co-Design RFC (EN, v0.5)
+│       ├── self-speculative-tts.zh-CN.md            # SpecTTS 协同设计 RFC (ZH, v0.5)
+│       ├── native-sparse-attention.md               # NSA & Sink-KIVI Co-Design RFC (EN)
+│       ├── native-sparse-attention.zh-CN.md         # NSA 与 Sink-KIVI 协同设计 RFC (ZH)
+│       ├── generative-rec-agent.md                  # Industrial Architecture Blueprint RFC (EN, v0.4)
+│       └── generative-rec-agent.zh-CN.md            # 端到端生成式推荐智能体架构蓝图 RFC (ZH, v0.4)
 ├── src/antares_lab/
-│   ├── cli.py                      # `info`, `bench`, `bench-kv`, `bench-sparse`, `bench-rec`, `bench-rec-scale`, `bench-spec-tts`
-│   ├── core/                       # Device resolver, seeding, synced profiler, reporters
-│   ├── decision/                   # GRPOOptimizer + k3 KL, ProcessRewardScorer & TTS verifiers
+│   ├── cli.py                              # `info`, `bench`, `bench-vlm-dynamic`, `bench-kv`, `bench-sparse`, `bench-rec`, `bench-rec-scale`, `bench-spec-tts`, `bench-loop`
+│   ├── core/                               # Device resolver, seeding, synced profiler, reporters
+│   ├── decision/                           # GRPOOptimizer + k3 KL, ProcessRewardScorer & TTS verifiers
 │   ├── generative/
-│   │   ├── vision_token_pruning/   # 4 pruners, DivMerge, HF hook, prefill stack
-│   │   ├── kv_quant/               # Real bit-packed Sink-KIVI quantizer & GQA cache
-│   │   ├── sparse_attention/       # Three-branch NSA, GQA selection, NIAH & Sink-KIVI co-design
-│   │   └── speculative/            # Layer-Skip Self-Speculative decoder, lossless verifier & SpecTTS suite
-│   └── rec_agent/                  # RQ-VAE, CSR/Bitset Trie, ETEGRec, Sink-KIVI serving, GRPO, Agent
-└── tests/                          # 207+ unit, lossless rejection, PRM TTS, causality, CSR Trie, ETEGRec, GRPO & CLI tests
+│   │   ├── vision_token_pruning/           # DivMerge, dynamic multi-slice allocator, progressive prefill stack, HF hook
+│   │   ├── kv_quant/                       # Real bit-packed Sink-KIVI quantizer & GQA cache
+│   │   ├── sparse_attention/               # Three-branch NSA, GQA selection, NIAH & Sink-KIVI co-design
+│   │   └── speculative/                    # Layer-Skip Self-Speculative, Loop Transformer & SpecTTS suite
+│   └── rec_agent/                          # RQ-VAE, CSR/Bitset Trie, ETEGRec, Sink-KIVI serving, GRPO, Agent
+└── tests/                                  # 245+ unit, dynamic progressive VLM, Loop, SpecTTS, NSA, CSR Trie, ETEGRec, GRPO & CLI tests
 ```
 
 ---
@@ -409,9 +462,10 @@ antares-lab/
   - [x] **v0.1**: `DivMerge` training-free VLM vision token pruning & residual merging + `HuggingFaceVisionPrunerHook`.
   - [x] **v0.2**: `Sink-KIVI` real bit-packed 2/4/8-bit asymmetric KV-cache quantization + `DivMerge × Sink-KIVI` co-design frontier.
   - [x] **v0.3**: **Native Sparse Attention (`NSA`)** three-branch dynamic sparse attention (overlapping compressed coarse + GQA-shared selected fine blocks + chunked sliding window + learnable sigmoid gates) + `NSA × Sink-KIVI` `G = l'` co-design (`18.21×` eff. decode BW) + bilingual Architecture Blueprint RFC.
-  - [x] **v0.5**: **SpecTTS** — Zero-auxiliary-model Layer-Skip Self-Speculative Decoding (exact lossless rejection sampling + KV/hidden reuse, `1.93×` wall-clock speedup) × Neural `ProcessRewardScorer` Test-Time Compute Scaling (`45.3% → 85.8%`, `+12.6 pp` equal-latency gain) + bilingual RFC & 7B-class CUDA recipe.
-  - [ ] **v0.6**: Dynamic multi-image / high-resolution tile budget allocation & progressive cross-layer pruning scheduler (composed with `DivMergePruner`).
-  - [ ] **v0.7–v0.8**: AI-driven HW/SW co-design (Triton/CUDA kernel synthesis & numerical equivalence verification) + formal/property verification benchmarks for coding agent reliability.
+  - [x] **v0.5**: **SpecTTS** — Zero-auxiliary-model Layer-Skip Self-Speculative Decoding (exact lossless rejection sampling + KV/hidden reuse, `1.93×` wall-clock speedup) × Neural `ProcessRewardScorer` Test-Time Compute Scaling (`45.3% → 85.8%`, `+12.6 pp` equal-latency gain) + GLM-5.4 Loop Transformer 48h empirical report + bilingual RFCs & 7B-class CUDA recipes.
+  - [x] **v0.6**: **Dynamic Multi-Slice Token Budgeting & Cross-Layer Progressive VLM Pruning** — Qwen2.5-VL native tiling + 4D entropy water-filling (`+35.9 pp` FG recall, `100%` at 50%), `Hybrid Dynamic + Pyramid` progressive prefill (`1.48×–1.83×` TTFT speedup, `90.3%` FG recall vs `1.7%` FastV collapse), cumulative `DivMerge` mass conservation & `Progressive × Sink-KIVI` (`6.16×–7.54×` 4-bit / `11.18×` 2-bit KV compression) + bilingual RFC & H100 recipe.
+  - [ ] **v0.7**: AI-driven HW/SW co-design — Triton/CUDA fused kernel synthesis & numerical equivalence verification framework (attention / `Sink-KIVI` dequantization) + H100/B200 bandwidth recipes.
+  - [ ] **v0.8**: Formal/property verification × coding agent reliability benchmarks (long-horizon recovery, assertion integrity, sandbox invariants).
 - **Track 2 & Track 3 — Decision RL & Generative Recommendation Agent (`antares_lab.decision`, `antares_lab.rec_agent`)**
   - [x] **v0.1**: Critic-free `GRPOOptimizer` (group-relative advantages, Dr. GRPO, Schulman-$k_3$ KL, DAPO Clip-Higher).
   - [x] **v0.2**: End-to-End Generative Recommendation Agent (`RQVAE` + Dynamic `SemanticIDTrie` + `GenerativeRecTransformer` + direct `GRPOOptimizer` post-training + `UserPreferenceMemory`/Tools/Reflection + bilingual Architecture RFC + MovieLens/Amazon adapters).

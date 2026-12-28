@@ -17,25 +17,52 @@
 
 ---
 
-## 项目全景（`v0.5`）
+## 项目全景（`v0.6`）
 
-**Antares Lab** 是一个结构清晰、跨硬件可复现的模型优化研究代码库，将**推理效率优化**、**测试时算力缩放与强化学习后训练**以及**百万级端到端生成式推荐智能体**统一在三条互相关联的研究轨道之下：
+**Antares Lab** 是一个结构清晰、跨硬件可复现的模型优化研究代码库，将**多模态推理效率优化**、**自投机解码与测试时算力缩放**以及**百万级端到端生成式推荐智能体**统一在三条互相关联的研究轨道之下：
 
 | 研究轨道 | 核心模块 | 版本 | 核心算法与实测亮点 |
 | :--- | :--- | :---: | :--- |
 | **Core 基础设施** | `antares_lab.core` | 已验证 | `CUDA → MPS → CPU` 自动设备调度、确定性随机种子、严格同步的端到端延迟与显存 Profiler、JSON/Markdown 报告器 |
-| **轨道 1 × 2 · SpecTTS** | `antares_lab.generative.speculative` + `antares_lab.decision.test_time_scaling` | **v0.5 新增** | **免辅助模型 Layer-Skip 自投机解码 × 神经 PRM 测试时算力缩放**：无损拒绝采样（**解析 L1 `1.14e-07`、MC TV `0.0086`、100% 贪心一致**）、多退出点自蒸馏（**`2.45×`** 层步节省）、**`1.93×` 真实墙钟加速**（`106.0 vs 54.9 tok/s`、**0 辅助权重**）、**神经 PRM 加权多数 `45.3% → 85.8%`**（`+40.5 pp`、**`0.3 μs/traj`**）、等耗时预算净增 **`+12.6 pp`** + [架构蓝图 RFC](docs/architecture/self-speculative-tts.zh-CN.md) |
+| **轨道 1 · 多图动态渐进剪枝** | `antares_lab.generative.vision_token_pruning` | **v0.6 新增** | **多图动态切片预算 × 跨层渐进式 VLM 剪枝（`Hybrid Dynamic + Pyramid`）**：Qwen2.5-VL 原生切片 + 4 维熵感知注水分配（**前景召回 `+35.9 pp`**、50% 达 **`100%` 召回**、L2 较 Attn 低 **`9.4×`**）、**`1.48×–1.83×`** 实测墙钟 TTFT 加速（省 **`53%–74%`** KV、**`90.3%`** 前景召回对比 `FastV` 坍塌至 `1.7%`）、叠加 `Sink-KIVI` 实现 **`6.16×–7.54×`（4-bit）** / **`11.18×`（2-bit）** 总 KV 压缩（余弦 `0.9987`）+ [架构蓝图 RFC](docs/architecture/dynamic-progressive-vlm-pruning.zh-CN.md) |
+| **轨道 1 × 2 · SpecTTS & Loop** | `antares_lab.generative.speculative` + `antares_lab.decision.test_time_scaling` | **v0.5** | **免辅助模型 Layer-Skip 自投机解码 × 神经 PRM 测试时算力缩放**（**`1.93×`** 墙钟加速、**100% 贪心一致**、解析 L1 `1.14e-07`、**PRM `45.3% → 85.8%`**、等耗时 **`+12.6 pp`**）+ **GLM-5.4 Loop Transformer 48h 实证**（**`1.48×`** Post-Loop-1 早退提速、`-26.3%` 1M MLA KV）+ [SpecTTS RFC](docs/architecture/self-speculative-tts.zh-CN.md) · [GLM-5.4 复盘](docs/architecture/glm54-loop-transformer-48h-report.zh-CN.md) |
 | **轨道 3 · 生成式推荐 Agent** | `antares_lab.rec_agent` | **v0.4** | **百万级端到端生成式推荐智能体**：**100 万 SID 压缩 CSR/Bitset 前缀树**（`25.69 MiB`、`26.94 B/item`、较指针树省 **49.6×**、5 万缺货切换 `5.61 ms`）+ **超长历史 `rec_agent × Sink-KIVI`**（**5.90× 解码加速、3.08×–4.95× KV 压缩、2-bit 误差降 6.7×**）+ **ETEGRec 交替联合对齐** + **RQ-VAE + GRPO**（**NDCG@10 +75%、100% 合规、81% 冷启动召回**）+ [架构蓝图 RFC](docs/architecture/generative-rec-agent.zh-CN.md) |
 | **轨道 1 · 稀疏注意力** | `antares_lab.generative.sparse_attention` | **v0.3** | **三分支原生稀疏注意力（`NSA`）**（重叠压缩粗粒度 + GQA 共享细粒度块选择 + 分块局部滑窗 + 可学习 Sigmoid 门控）与 **`NSA × Sink-KIVI`** 协同设计（**`S=4096` 解码加速 3.92×、NIAH 召回 94.4%、有效解码 KV 带宽压降 18.21×**）+ [架构蓝图 RFC](docs/architecture/native-sparse-attention.zh-CN.md) |
 | **轨道 1 · KV 量化** | `antares_lab.generative.kv_quant` | **v0.2** | **`Sink-KIVI`** 真实 `uint8` 位打包 2/4/8-bit 非对称 KV-Cache 量化（逐通道 Key + 逐 Token Value + FP16 Sink/近窗保护）与 **`DivMerge × Sink-KIVI`** 联合压缩（**12.56× 压缩保持 0.9991 余弦**，极限 **20.21×**） |
-| **轨道 1 · 视觉剪枝** | `antares_lab.generative.vision_token_pruning` | **v0.1** | 免训练多模态视觉 Token 剪枝与 **`DivMerge`**（MMR 多样性 + 加权余弦残差合并）+ 零侵入 HuggingFace Hook（**3.01× E2E 加速、-75% KV、0.997 查询余弦**） |
-| **轨道 2 · 决策与 RL** | `antares_lab.decision` | **v0.1–v0.5** | 强类型 `TrajectoryBatch` / `PolicyOptimizer` 契约、无 Critic **`GRPOOptimizer`**（组内相对优势、Dr. GRPO、Schulman-$k_3$ KL、DAPO Clip-Higher）与 **`ProcessRewardScorer`** 测试时验证器 |
+| **轨道 2 · 决策与 RL** | `antares_lab.decision` | **v0.1–v0.6** | 强类型 `TrajectoryBatch` / `PolicyOptimizer` 契约、无 Critic **`GRPOOptimizer`**（组内相对优势、Dr. GRPO、Schulman-$k_3$ KL、DAPO Clip-Higher）与 **`ProcessRewardScorer`** 测试时验证器 |
 
 全套代码在**本地 PyTorch 后端（`MPS` / `CPU`）**开箱即用，并内置 **NVIDIA CUDA（`A100` / `H100` / `B200`）** 声明式 YAML 与 `benchmarks/cloud_gpu/` 单卡复现脚本。
 
 ---
 
-## 1. Layer-Skip 自投机解码 × PRM 测试时算力缩放（`SpecTTS`）— v0.5
+## 1. 多图动态切片预算与跨层渐进式 VLM 剪枝 — v0.6
+
+> 完整 4 维复杂度推导、有效集注水与 Hamilton 整数守恒、$O(T_{\text{suffix}} \cdot S)$ 活体交叉注意力提取、`DivMerge` 跨阶段累积质量守恒与 7B 级 H100 复现脚本：**[架构蓝图 RFC（简体中文）](docs/architecture/dynamic-progressive-vlm-pruning.zh-CN.md)** | **[Architecture Blueprint RFC (English)](docs/architecture/dynamic-progressive-vlm-pruning.md)**
+
+异构多图与高分切片请求同时包含高密 OCR/代码截图、稀疏幻灯片与近似重复帧。均匀剪枝会严重饿死高密切片，而浅层单点剪枝（`FastV`）在多图场景下会出现跨模态坍塌（前景召回跌至 **`1.6%–1.9%`**）。`antares_lab.generative.vision_token_pruning`（`v0.6`）统一交付三层免训练机制：
+
+1. **原生分辨率切片与 4 维熵感知注水分配（`EntropyDynamicBudgetAllocator`）**：融合有界秩 von Neumann 频谱熵（$M_{\text{cap}}=128$，`<1 ms`）、2D 局部空间差异、因果阈值化跨切片新颖度（$\tau=0.65$）与查询相关性，由 `waterfill_integer_allocation` 严格守恒分配整数配额。35% 全局预算下自动保住 `Dense Code` **`100%`**、`Dense Doc` **`57%`**，同时将 `Sparse Slide` 压至 **`14%`**、`Dup Frame` 压至 **`5%`**。
+2. **跨层渐进式预填（`ProgressiveVLMPrefillStack` + `Hybrid Dynamic + Pyramid`）**：Layer-0 前置裁剪冗余切片，随后在信息视界护栏（$\eta=0.75$）内按 $O(T_{\text{suffix}}\cdot S)$ 零 $S^2$ 显存实时交叉注意力多阶段渐进压缩，并通过 **`DivMergePruner` 累积质量守恒**保持 $+\log(m_j)$ 比例注意力校准。
+3. **`Progressive × Sink-KIVI` 乘法 KV 协同**：将层均序列压降与真实 `uint8` 位打包 `Sink-KIVI` 4-bit/2-bit 量化直接叠加。
+
+<p align="center">
+  <img src="docs/dynamic_progressive_vlm_frontier.png" alt="Antares Lab v0.6 多图动态切片预算与跨层渐进式 VLM 剪枝四联图" width="100%" />
+</p>
+
+### v0.6 多图动态与跨层渐进协同实测（`benchmarks/results/dynamic_progressive_local.json`）
+
+可通过 `antares-lab bench-vlm-dynamic --config configs/dynamic_progressive_local.yaml` 在约 18.5 秒内完整复现（PyTorch `2.15.0`，`MPS Backend`，`float16`，`seed=42`；7B 级 H100 脚本见 `benchmarks/cloud_gpu/run_dynamic_progressive_h100.sh`）：
+
+| 协同维度 | `v0.6.0` 实测指标 | 基线对比 |
+| :--- | :--- | :--- |
+| **异构多图动态分配**（`Suite A`, `1,984` Token） | **`Dynamic + DivMerge`**：`25%/35%/50%` 前景召回 **`64.3% / 82.1% / 100.0%`**（较均匀 **`+31.2 / +35.9 / +34.5 pp`**） | `35%` L2 `0.0241`（较 `Dynamic + Attn` 压降 **`9.4×`**）；`50%` L2 `0.0003`（较均匀压降 **`110×`**） |
+| **35% 逐切片精确注水** | `Dense Code` **`100%`** · `Dense Doc` **`57%`** · `Sparse Slide` **`14%`** · `Dup Frame` **`5%`** | 均匀方案各留 `35%`，重复帧浪费 201 Token |
+| **跨层渐进预填**（`Suite B`, `16L D=1024`, `268.5M`） | **`Hybrid Dynamic + Pyramid`**：墙钟 TTFT 加速 **`1.26× / 1.48× / 1.52× / 1.83×`**（`151.5 → 82.9 ms`）、KV 省 **`39.8%–73.7%`**、`35%/25%` 召回 **`90.3% / 65.4%`**、后缀余弦 **`1.00000 / 0.99998`** | `FastV` 召回坍塌至 `1.6%–1.9%`；平面 `PyramidDrop` 仅 `39.0% / 16.5%` |
+| **乘法 `Progressive × Sink-KIVI`**（`Suite C`） | **`Hybrid 35% + 4-bit`**：**`6.16×`** KV（`127.0 → 20.6 MiB`，余弦 **`0.99872`**，`90.3%` 召回）· **`Hybrid 25% + 4-bit`**：**`7.54×`**（`16.8 MiB`，余弦 **`0.99867`**） | **`Hybrid 25% + 2-bit`** 极限达 **`11.18×`**（`11.4 MiB`，余弦 `0.96857`） |
+
+---
+
+## 2. Layer-Skip 自投机解码 × PRM 测试时算力缩放（`SpecTTS`）— v0.5
 
 > 完整无损拒绝采样证明、早层 KV 复用回滚不变量、倒 U 墙钟曲面规律、算力最优拐点分析与 Loop Transformer 架构延展：**[架构蓝图 RFC（简体中文）](docs/architecture/self-speculative-tts.zh-CN.md)** | **[Architecture Blueprint RFC (English)](docs/architecture/self-speculative-tts.md)**
 
@@ -63,7 +90,7 @@
 
 ---
 
-## 2. 原生稀疏注意力（`NSA`）与 `Sink-KIVI` 协同设计（`antares_lab.generative.sparse_attention`）— v0.3
+## 3. 原生稀疏注意力（`NSA`）与 `Sink-KIVI` 协同设计（`antares_lab.generative.sparse_attention`）— v0.3
 
 > 完整数学因果不变量、GQA 硬件分块、`G = l'` 分页 KV 对齐与诚实实验边界：**[架构蓝图 RFC（简体中文）](docs/architecture/native-sparse-attention.zh-CN.md)** | **[Architecture Blueprint RFC (English)](docs/architecture/native-sparse-attention.md)**
 
@@ -110,7 +137,7 @@
 
 ---
 
-## 3. 百万级端到端生成式推荐智能体（`antares_lab.rec_agent`）— v0.2 → v0.4
+## 4. 百万级端到端生成式推荐智能体（`antares_lab.rec_agent`）— v0.2 → v0.4
 
 > 完整工业级系统设计、100 万 CSR/Bitset Trie 与 ETEGRec 实测章节、P99 ≤ 80 ms 在线服务延迟预算与 GRPO 防奖励黑客指南：**[架构蓝图 RFC（简体中文）](docs/architecture/generative-rec-agent.zh-CN.md)** | **[Architecture Blueprint RFC (English)](docs/architecture/generative-rec-agent.md)**
 
@@ -156,7 +183,7 @@
 
 ---
 
-## 4. Sink-Aware 非对称 KV-Cache 量化与 `DivMerge` 联合压缩（`antares_lab.generative.kv_quant`）— v0.2
+## 5. Sink-Aware 非对称 KV-Cache 量化与 `DivMerge` 联合压缩（`antares_lab.generative.kv_quant`）— v0.2
 
 大模型 Key 缓存存在显著**持久通道异常值**，Value 缓存存在**Token 级异常值**，且序列起始 Attention-Sink Token 往往吸收 40%+ 的注意力质量。`AsymmetricKVQuantizer` 实现**真实 `uint8` 位打包 2/4/8-bit 非对称量化**（逐通道分组 Key + 逐 Token 分组 Value + 起始 Sink 与局部近窗 FP16 精确保留），并直接兼容 `DivMerge` 的 `log(token_weights)` 比例注意力。
 
@@ -192,7 +219,7 @@
 
 ---
 
-## 5. 免训练多模态视觉 Token 剪枝与 `DivMerge`（`antares_lab.generative.vision_token_pruning`）— v0.1
+## 6. 免训练多模态视觉 Token 剪枝与 `DivMerge`（`antares_lab.generative.vision_token_pruning`）— v0.1
 
 <p align="center">
   <img src="docs/pareto_frontier.png" alt="PyTorch MPS 实测加速比与表征保真度 Pareto 前沿图" width="100%" />
@@ -224,25 +251,33 @@ uv pip install -e ".[dev]"
 # 查看自动解析的 PyTorch 后端 (CUDA -> MPS -> CPU)
 antares-lab info
 
-# 1. SpecTTS 协同实测：Layer-Skip 自投机解码 x 神经 PRM 测试时算力缩放 (v0.5)
+# 1. 多图动态切片预算与跨层渐进式 VLM 剪枝 x Sink-KIVI 协同实测 (v0.6)
+antares-lab bench-vlm-dynamic --config configs/dynamic_progressive_local.yaml
+
+# 2. GLM-5.4 Loop Transformer 48h 实证（渐进门控 x 混合跨循环 KV x 循环自投机）
+antares-lab bench-loop --config configs/glm54_loop_local.yaml
+
+# 3. SpecTTS 协同实测：Layer-Skip 自投机解码 x 神经 PRM 测试时算力缩放 (v0.5)
 antares-lab bench-spec-tts --config configs/spec_tts_local.yaml
 
-# 2. 百万级生成式推荐协同实测：1M CSR Trie x Sink-KIVI x ETEGRec (v0.4)
+# 4. 百万级生成式推荐协同实测：1M CSR Trie x Sink-KIVI x ETEGRec (v0.4)
 antares-lab bench-rec-scale --config configs/rec_agent_scale_local.yaml
 
-# 3. 原生稀疏注意力 (NSA) 缩放、NIAH 与 Sink-KIVI 协同实测 (v0.3)
+# 5. 原生稀疏注意力 (NSA) 缩放、NIAH 与 Sink-KIVI 协同实测 (v0.3)
 antares-lab bench-sparse --config configs/sparse_attn_local.yaml
 
-# 4. 多模态视觉 Token 剪枝与 DivMerge 实测
+# 6. 多模态视觉 Token 剪枝与 DivMerge 实测
 antares-lab bench --config configs/local_mps.yaml
 
-# 5. Sink-Aware KV 量化与 DivMerge 联合压缩前沿实测
+# 7. Sink-Aware KV 量化与 DivMerge 联合压缩前沿实测
 antares-lab bench-kv --config configs/kv_quant_local.yaml
 
-# 6. 端到端生成式推荐 Agent（RQ-VAE -> SFT -> GRPO -> Agent）实测
+# 8. 端到端生成式推荐 Agent（RQ-VAE -> SFT -> GRPO -> Agent）实测
 antares-lab bench-rec --config configs/rec_agent_local.yaml
 
 # 扩展至 CUDA A100/H100/B200 节点（详见 benchmarks/cloud_gpu/ 单次成本 <= $15 复现脚本）
+antares-lab bench-vlm-dynamic --config configs/dynamic_progressive_cuda.yaml
+antares-lab bench-loop --config configs/glm54_loop_cuda.yaml
 antares-lab bench-spec-tts --config configs/spec_tts_cuda.yaml
 antares-lab bench-rec-scale --config configs/rec_agent_scale_cuda.yaml
 antares-lab bench-sparse --config configs/sparse_attn_cuda.yaml
