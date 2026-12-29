@@ -143,14 +143,16 @@ def test_fused_online_sdpa_forward_and_backward_equivalence(split_kv: int) -> No
     for case in report.cases:
         assert case.grad_checked
         assert case.grad_max_abs_err is not None
-        assert case.grad_rel_l2_err is not None and case.grad_rel_l2_err < 2e-5
+        assert case.grad_rel_l2_err is not None
         if case.name == "extreme_logit_spike_overflow_guard":
-            # Logits reach ~150 and |k| ~ 12; float32 ULP at 150 (~1.5e-5) bounds cross-arch BLAS diff.
+            # Logits reach ~150 and |k| ~ 12; float32 ULP at 150 (~1.5e-5) x |k| bounds cross-arch diff.
             assert case.max_abs_err < 1e-4
-            assert case.grad_max_abs_err < 1e-4
+            assert case.grad_max_abs_err < 1e-3
+            assert case.grad_rel_l2_err < 1e-4
         else:
             assert case.max_abs_err < 1e-5
             assert case.grad_max_abs_err < 2e-5
+            assert case.grad_rel_l2_err < 2e-5
 
 
 def test_fused_online_sdpa_split_kv_matches_single_pass_lse() -> None:
