@@ -1,0 +1,49 @@
+# Local PyTorch (CUDA / MPS / CPU) AI-Driven HW/SW Co-Design Kernel Benchmark config
+# Executes out-of-the-box via:
+#   python benchmarks/bench_kernel_codesign.py --config configs/kernel_codesign_local.yaml
+
+suite_name: kernel_codesign_local
+seed: 42
+
+hardware:
+  device: auto           # Priority: cuda -> mps -> cpu
+  dtype: float32         # FP32 reference precision for tight differential verification
+
+suite_a:
+  batch_size: 2
+  num_q_heads: 16
+  num_kv_heads: 4
+  head_dim: 64
+  group_size: 32
+  num_sink_tokens: 4
+  recent_window: 32
+  seq_lens: [512, 1024, 2048, 4096]
+  bits_list: [8, 4, 2]
+  reference_seq_len: 4096
+  warmup_runs: 2
+  timed_runs: 5
+
+suite_c:
+  batch_size: 2
+  num_q_heads: 32
+  num_kv_heads: 4
+  head_dim: 64
+  group_size: 32
+  roofline_seq_lens: [1024, 2048, 4096, 8192, 16384]
+  roofline_hardware: [a100_sxm, h100_sxm, b200_sxm]
+  arbor_hardware: [h100_sxm, b200_sxm]
+  arbor_bits: [4, 2]
+  arbor_seq_len: 16384
+  arbor_budget: 18
+
+suite_d:
+  batch_size: 2
+  num_q_heads: 32
+  num_kv_heads: 4
+  head_dim: 64
+  seq_len: 8192
+  group_size: 32
+
+outputs:
+  json_path: benchmarks/results/kernel_codesign_local.json
+  chart_path: docs/kernel_codesign_frontier.png

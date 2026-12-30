@@ -1,5 +1,16 @@
 """AI-driven HW/SW Co-design: fused attention / Sink-KIVI kernel synthesis & verification."""
 
+from antares_lab.kernels.benchmark import (
+    AdversarialFaultCheckRecord,
+    KernelCodesignBenchmarkReport,
+    SuiteAFusedDecodeRecord,
+    SuiteBEquivalenceSummary,
+    SuiteCArborRunRecord,
+    SuiteCRooflinePoint,
+    load_kernel_codesign_config,
+    plot_kernel_codesign_frontier,
+    run_kernel_codesign_benchmark,
+)
 from antares_lab.kernels.fused_sink_kivi import (
     FusedDecodeTelemetry,
     fused_online_sdpa,
@@ -36,6 +47,7 @@ from antares_lab.kernels.verifier import (
 
 __all__ = [
     "HARDWARE_PROFILES",
+    "AdversarialFaultCheckRecord",
     "ArborKernelSearchOptimizer",
     "ArborSearchResult",
     "EquivalenceCaseResult",
@@ -46,9 +58,14 @@ __all__ = [
     "HardwarePresetName",
     "HardwareProfile",
     "KernelBackendRegistry",
+    "KernelCodesignBenchmarkReport",
     "KernelEquivalenceVerifier",
     "RooflineEstimate",
     "SearchNodeRecord",
+    "SuiteAFusedDecodeRecord",
+    "SuiteBEquivalenceSummary",
+    "SuiteCArborRunRecord",
+    "SuiteCRooflinePoint",
     "SynthesizedKernel",
     "TritonLintReport",
     "build_default_kernel_registry",
@@ -59,5 +76,8 @@ __all__ = [
     "get_hardware_profile",
     "is_triton_cuda_available",
     "lint_triton_kernel_source",
+    "load_kernel_codesign_config",
+    "plot_kernel_codesign_frontier",
+    "run_kernel_codesign_benchmark",
     "synthesize_triton_sink_kivi_kernel",
 ]

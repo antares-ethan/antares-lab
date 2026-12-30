@@ -159,6 +159,8 @@ def _fused_sink_kivi_split_reduce_kernel(
     stride_ob,
     stride_oh,
     stride_od,
+    stride_olb,
+    stride_olh,
     HEAD_DIM: tl.constexpr,
     BLOCK_D: tl.constexpr,
     SPLIT_KV: tl.constexpr,
@@ -198,7 +200,7 @@ def _fused_sink_kivi_split_reduce_kernel(
     out_val = acc / safe_sum
     out_ptrs = Out_ptr + pid_b * stride_ob + pid_h * stride_oh + offs_d * stride_od
     tl.store(out_ptrs, out_val.to(Out_ptr.dtype.element_ty), mask=d_mask)
-    tl.store(LSE_ptr + pid_b * stride_plb + pid_h * stride_plh, lse_max + tl.log(safe_sum))
+    tl.store(LSE_ptr + pid_b * stride_olb + pid_h * stride_olh, lse_max + tl.log(safe_sum))
 '''
 
     source = f'''"""Auto-synthesized Triton fused Sink-KIVI decode kernel.
@@ -252,6 +254,7 @@ def _fused_sink_kivi_decode_kernel(
     stride_lb,
     stride_lh,
     stride_ls,
+    NUM_Q_HEADS: tl.constexpr,
     GQA_RATIO: tl.constexpr,
     HEAD_DIM: tl.constexpr,
     GROUP_SIZE: tl.constexpr,
@@ -265,9 +268,8 @@ def _fused_sink_kivi_decode_kernel(
     """In-register bit-packed Sink-KIVI decode attention with online softmax."""
     pid_bh = tl.program_id(0)
     pid_split = tl.program_id(1)
-    num_q_heads = tl.num_programs(0)
-    pid_b = pid_bh // num_q_heads
-    pid_hq = pid_bh % num_q_heads
+    pid_b = pid_bh // NUM_Q_HEADS
+    pid_hq = pid_bh % NUM_Q_HEADS
     pid_hkv = pid_hq // GQA_RATIO
 
     offs_d = tl.arange(0, BLOCK_D)

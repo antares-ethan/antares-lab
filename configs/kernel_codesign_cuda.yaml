@@ -1,0 +1,51 @@
+# Scaled NVIDIA CUDA + Triton (A100 / H100 / B200) HW/SW Co-Design Kernel Benchmark config
+# Targets 7B/70B-class GQA decode (H_q=32, H_kv=4, D=128, FP16) up to 16K context + live Triton JIT
+# kernel synthesis, compilation, and HBM bandwidth measurement via triton.testing.do_bench.
+# Usage on a user-provisioned CUDA host:
+#   bash benchmarks/cloud_gpu/run_kernel_codesign_h100.sh
+
+suite_name: kernel_codesign_cuda
+seed: 42
+
+hardware:
+  device: cuda           # Requires NVIDIA CUDA GPU; change to cuda:0 or auto if desired
+  dtype: float16         # Native FP16 Tensor Core execution on Ampere / Hopper / Blackwell
+
+suite_a:
+  batch_size: 4
+  num_q_heads: 32
+  num_kv_heads: 4
+  head_dim: 128
+  group_size: 64
+  num_sink_tokens: 4
+  recent_window: 64
+  seq_lens: [1024, 2048, 4096, 8192, 16384]
+  bits_list: [8, 4, 2]
+  reference_seq_len: 8192
+  warmup_runs: 5
+  timed_runs: 15
+
+suite_c:
+  batch_size: 4
+  num_q_heads: 32
+  num_kv_heads: 4
+  head_dim: 128
+  group_size: 64
+  roofline_seq_lens: [1024, 2048, 4096, 8192, 16384]
+  roofline_hardware: [a100_sxm, h100_sxm, b200_sxm]
+  arbor_hardware: [h100_sxm, b200_sxm]
+  arbor_bits: [4, 2]
+  arbor_seq_len: 8192
+  arbor_budget: 24
+
+suite_d:
+  batch_size: 4
+  num_q_heads: 32
+  num_kv_heads: 4
+  head_dim: 128
+  seq_len: 16384
+  group_size: 64
+
+outputs:
+  json_path: benchmarks/results/kernel_codesign_cuda.json
+  chart_path: docs/kernel_codesign_frontier_cuda.png
