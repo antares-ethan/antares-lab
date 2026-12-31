@@ -7,6 +7,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 from antares_lab.kernels.benchmark import (
     load_kernel_codesign_config,
@@ -39,6 +40,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Skip regenerating 300-DPI PNG charts.",
     )
+    parser.add_argument(
+        "--root-dir",
+        type=str,
+        default=None,
+        help="Optional output base directory (default: current working directory).",
+    )
     return parser.parse_args(argv)
 
 
@@ -49,6 +56,7 @@ def main(argv: list[str] | None = None) -> int:
         config,
         device_override=args.device,
         generate_plots=not args.no_plots,
+        base_dir=Path(args.root_dir) if args.root_dir else None,
     )
     hw = report.hardware
     t = report.timings_sec

@@ -95,6 +95,14 @@ def test_shipped_yaml_configs_are_valid() -> None:
             and "suite_c" in vlm_cfg
         )
 
+    for kern_rel, expected_dev in (
+        ("configs/kernel_codesign_local.yaml", "auto"),
+        ("configs/kernel_codesign_cuda.yaml", "cuda"),
+    ):
+        kern_cfg = load_yaml_config(REPO_ROOT / kern_rel)
+        assert kern_cfg["hardware"]["device"] == expected_dev
+        assert "suite_a" in kern_cfg and "suite_c" in kern_cfg and "suite_d" in kern_cfg
+
 
 def test_cli_info_command(capsys: object) -> None:
     code = cli_main(["info", "--device", "cpu"])
@@ -159,9 +167,10 @@ def test_cli_bench_smoke_cpu_with_plots(tmp_path: Path) -> None:
     assert len(parsed["records"]) == 4 * 3
 
 
-def test_top_level_v06_exports_and_version() -> None:
-    assert antares_lab.__version__ == "0.6.0"
+def test_top_level_v07_exports_and_version() -> None:
+    assert antares_lab.__version__ == "0.7.0"
     required = {
+        "HARDWARE_PROFILES",
         "NSA_PRESETS",
         "BranchGateMLP",
         "NSAConfig",
@@ -254,6 +263,31 @@ def test_top_level_v06_exports_and_version() -> None:
         "generate_multi_image_workload",
         "plan_dynamic_image_slices",
         "waterfill_integer_allocation",
+        # v0.7 AI-Driven HW/SW Kernel Co-Design exports
+        "ArborKernelSearchOptimizer",
+        "ArborSearchResult",
+        "EquivalenceCaseResult",
+        "EquivalenceReport",
+        "EquivalenceTolerances",
+        "FusedAttentionSchedule",
+        "FusedDecodeTelemetry",
+        "HardwarePresetName",
+        "HardwareProfile",
+        "KernelBackendRegistry",
+        "KernelEquivalenceVerifier",
+        "RooflineEstimate",
+        "SearchNodeRecord",
+        "SynthesizedKernel",
+        "TritonLintReport",
+        "build_default_kernel_registry",
+        "compare_tensor_equivalence",
+        "estimate_fused_attention_roofline",
+        "fused_online_sdpa",
+        "fused_sink_kivi_decode_attention",
+        "get_hardware_profile",
+        "is_triton_cuda_available",
+        "lint_triton_kernel_source",
+        "synthesize_triton_sink_kivi_kernel",
     }
     assert required.issubset(set(antares_lab.__all__))
     layer = antares_lab.build_sparse_attention(
@@ -320,6 +354,105 @@ def test_top_level_v06_exports_and_version() -> None:
         slices=wl.slices,
     )
     assert vlm_out.vision_states.shape[1] < wl.tokens.shape[1]
+
+    # v0.7 top-level HW/SW kernel co-design smoke check
+    sched_k = antares_lab.FusedAttentionSchedule(
+        block_n=32, block_d=64, split_kv=4, use_dot_fma_fusion=True
+    )
+    rf = antares_lab.estimate_fused_attention_roofline(
+        sched_k,
+        batch_size=2,
+        num_q_heads=32,
+        num_kv_heads=4,
+        q_len=1,
+        seq_len=4096,
+        head_dim=64,
+        bits=4,
+        hardware="h100_sxm",
+    )
+    assert rf.hbm_traffic_reduction > 5.0
+    synth = antares_lab.synthesize_triton_sink_kivi_kernel(
+        sched_k, bits=4, head_dim=64, group_size=32, hardware="h100_sxm"
+    )
+    assert synth.lint_report.passed and synth.lint_report.unmasked_loads == 0
+    q_k = torch.randn(1, 4, 2, 32)
+    k_k = torch.randn(1, 2, 16, 32)
+    v_k = torch.randn(1, 2, 16, 32)
+    o_k, lse_k = antares_lab.fused_online_sdpa(
+        q_k,
+        k_k,
+        v_k,
+        causal=True,
+        schedule=antares_lab.FusedAttentionSchedule(block_n=16, block_d=32),
+    )
+    assert o_k.shape == q_k.shape and lse_k.shape == (1, 4, 2)
+
+
+def test_cli_bench_kernels_smoke_cpu_with_plot(tmp_path: Path, capsys: object) -> None:
+    mini_cfg = {
+        "suite_name": "kernel_codesign_cli_smoke_cpu",
+        "seed": 42,
+        "hardware": {"device": "cpu", "dtype": "float32"},
+        "suite_a": {
+            "batch_size": 1,
+            "num_q_heads": 4,
+            "num_kv_heads": 2,
+            "head_dim": 32,
+            "group_size": 16,
+            "num_sink_tokens": 4,
+            "recent_window": 16,
+            "seq_lens": [128, 256],
+            "bits_list": [4, 2],
+            "reference_seq_len": 256,
+            "warmup_runs": 1,
+            "timed_runs": 1,
+        },
+        "suite_c": {
+            "batch_size": 2,
+            "num_q_heads": 32,
+            "num_kv_heads": 4,
+            "head_dim": 64,
+            "group_size": 32,
+            "roofline_seq_lens": [1024, 4096],
+            "roofline_hardware": ["h100_sxm", "b200_sxm"],
+            "arbor_hardware": ["h100_sxm", "b200_sxm"],
+            "arbor_bits": [4, 2],
+            "arbor_seq_len": 4096,
+            "arbor_budget": 6,
+        },
+        "outputs": {
+            "json_path": "out/kernel_codesign.json",
+            "chart_path": "out/kernel_codesign.png",
+        },
+    }
+    cfg_path = tmp_path / "mini_kernels.yaml"
+    cfg_path.write_text(yaml.safe_dump(mini_cfg), encoding="utf-8")
+
+    code = cli_main(
+        [
+            "bench-kernels",
+            "--config",
+            str(cfg_path),
+            "--device",
+            "cpu",
+            "--root-dir",
+            str(tmp_path),
+        ]
+    )
+    assert code == 0
+    captured = capsys.readouterr()  # type: ignore[attr-defined]
+    assert "Suite A" in captured.out
+    assert "Suite B" in captured.out
+    assert "Suite C" in captured.out
+    assert "Suite D" in captured.out
+
+    json_out = tmp_path / "out" / "kernel_codesign.json"
+    chart_out = tmp_path / "out" / "kernel_codesign.png"
+    assert json_out.exists()
+    assert chart_out.exists() and chart_out.stat().st_size > 15_000
+    parsed = json.loads(json_out.read_text(encoding="utf-8"))
+    assert parsed["suite_b_meta"]["all_regimes_passed"] is True
+    assert parsed["suite_b_meta"]["adversarial_faults_rejected"] == 4
 
 
 def test_cli_bench_vlm_dynamic_smoke_cpu_with_plot(tmp_path: Path, capsys: object) -> None:

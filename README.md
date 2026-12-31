@@ -19,12 +19,13 @@
 
 ## Overview
 
-**Antares Lab (`v0.6`)** is a structured, hardware-portable research codebase exploring multimodal inference efficiency, self-speculative decoding, test-time compute scaling, RL post-training, and million-scale agentic generative recommendation across three interconnected tracks:
+**Antares Lab (`v0.7`)** is a structured, hardware-portable research codebase exploring AI-driven HW/SW kernel co-design, multimodal inference efficiency, self-speculative decoding, test-time compute scaling, RL post-training, and million-scale agentic generative recommendation across interconnected tracks:
 
 | Track | Module | Status | Research Focus & Verified Highlights |
 | :--- | :--- | :---: | :--- |
 | **Core** | `antares_lab.core` | Verified | `CUDA → MPS → CPU` device resolver, deterministic seeding, synchronized wall-clock & accelerator memory profiler, JSON/Markdown reporters |
-| **Track 1 · Dynamic Progressive VLM** | `antares_lab.generative.vision_token_pruning` | **v0.6 NEW** | **Multi-Image Dynamic Slice Budgeting × Cross-Layer Progressive Pruning (`Hybrid Dynamic + Pyramid`)**: Qwen2.5-VL native tiling + 4D entropy water-filling (**`+35.9 pp` FG recall**, **`100%` recall at 50%**, **`9.4×` lower L2 vs Attn**), **`1.48×–1.83×`** real wall-clock TTFT speedup (`-53%` to `-74%` KV, **`90.3%`** FG recall vs `1.7%` FastV collapse), **`6.16×–7.54×` (4-bit)** / **`11.18×` (2-bit)** `Progressive × Sink-KIVI` KV compression (`0.9987` cos) + [Architecture Blueprint RFC](docs/architecture/dynamic-progressive-vlm-pruning.md) |
+| **Track 4 · HW/SW Kernel Co-Design** | `antares_lab.kernels` | **v0.7 NEW** | **Fused Online-Softmax & Zero-Materialization `Sink-KIVI` Kernels × Triton Synthesizer × Differential Gate × Arbor UCB1 Search**: **`128.0×`** peak decode scratchpad cut (`16,384 → 128 KB`, `85.3×` w/ `DivMerge`), worst error **`1.49e-07`**, **`29/29`** equivalence PASS & **`4/4` (100%)** adversarial/reward-hacking rejection, **`28.45×` (H100 4-bit)** / **`30.76×` (H100 2-bit)** / **`15.20×` (B200 2-bit)** 16K Arbor roofline (`6.99×–10.63×` HBM cut, `11/11` masked `tl.load`) + [Architecture Blueprint RFC](docs/architecture/hw-sw-kernel-codesign.md) |
+| **Track 1 · Dynamic Progressive VLM** | `antares_lab.generative.vision_token_pruning` | **v0.6** | **Multi-Image Dynamic Slice Budgeting × Cross-Layer Progressive Pruning (`Hybrid Dynamic + Pyramid`)**: Qwen2.5-VL native tiling + 4D entropy water-filling (**`+35.9 pp` FG recall**, **`100%` recall at 50%**, **`9.4×` lower L2 vs Attn**), **`1.48×–1.83×`** real wall-clock TTFT speedup (`-53%` to `-74%` KV, **`90.3%`** FG recall vs `1.7%` FastV collapse), **`6.16×–7.54×` (4-bit)** / **`11.18×` (2-bit)** `Progressive × Sink-KIVI` KV compression (`0.9987` cos) + [Architecture Blueprint RFC](docs/architecture/dynamic-progressive-vlm-pruning.md) |
 | **Track 1 × 2 · SpecTTS & Loop** | `antares_lab.generative.speculative` + `antares_lab.decision.test_time_scaling` | **v0.5** | **Zero-Aux-Model Layer-Skip Self-Speculative Decoding × Neural PRM Test-Time Scaling** (**`1.93×`** wall-clock decode speedup, **100% greedy exact**, analytical L1 `1.14e-07`, **PRM `45.3% → 85.8%`**, **`+12.6 pp`** equal-latency) + **GLM-5.4 Loop Transformer 48h Study** (**`1.48×`** Post-Loop-1 exit speedup, `-26.3%` 1M MLA KV) + [SpecTTS RFC](docs/architecture/self-speculative-tts.md) · [GLM-5.4 Report](docs/architecture/glm54-loop-transformer-48h-report.md) |
 | **Track 3 · Unified Rec-Agent** | `antares_lab.rec_agent` | **v0.4** | **Million-Scale Generative Rec-Agent**: **1M-SID CSR/Bitset Prefix-Trie** (`25.69 MiB`, `26.94 B/item`, **49.6× smaller** than pointer Trie, `5.61 ms` 50K OOS toggle) + **Long-History `rec_agent × Sink-KIVI`** (**5.90× decode speedup**, **3.08×–4.95× KV compression**, **6.7× lower 2-bit L2 error**) + **ETEGRec** alternating joint alignment + **RQ-VAE + GRPO** (**+75% NDCG@10, 100% compliance, 81% cold-start recall**) + [Architecture Blueprint RFC](docs/architecture/generative-rec-agent.md) |
 | **Track 1 · Sparse Attention** | `antares_lab.generative.sparse_attention` | **v0.3** | **Three-Branch Native Sparse Attention (`NSA`)** (overlapping compressed coarse + GQA-shared selected fine blocks + chunked sliding window + sigmoid gate fusion) & **`NSA × Sink-KIVI`** co-design (**3.92× decode speedup at S=4096, 94.4% NIAH recall, 18.21× effective decode KV bandwidth reduction**) + [Architecture Blueprint RFC](docs/architecture/native-sparse-attention.md) |
@@ -35,7 +36,34 @@ Everything runs out-of-the-box on **local PyTorch backends (`MPS` / `CPU`)** and
 
 ---
 
-## 1. Dynamic Multi-Slice Budgeting & Cross-Layer Progressive VLM Pruning — v0.6
+## 1. AI-Driven HW/SW Kernel Co-Design & Automated Synthesis (`antares_lab.kernels`) — v0.7
+
+> Full closed-loop kernel synthesis IR, FlashAttention-2 recomputation backward, algebraic per-channel Key Dot-FMA fusion, Triton AST/SRAM linter, anti-reward-hacking differential gate, Arbor UCB1 search & H100/B200 recipe: **[Architecture Blueprint RFC (English)](docs/architecture/hw-sw-kernel-codesign.md)** | **[架构蓝图 RFC (简体中文)](docs/architecture/hw-sw-kernel-codesign.zh-CN.md)**
+
+Executing quantized `Sink-KIVI` decoding via unfused `cache.materialize() + SDPA` wastes `6.99×–10.63×` HBM traffic and explodes transient scratchpad memory (`16,384 KB` at `S = 4096`), while unconstrained LLM kernel generation suffers from unmasked OOB loads, host sync leaks, SRAM overflows, and silent reward hacking. `antares_lab.kernels` (`v0.7`) delivers a hardware-portable closed-loop stack:
+
+1. **Zero-Materialization Tiled `Sink-KIVI` & Online-Softmax Kernels (`fused_sink_kivi.py`)**: Streams FP16 sinks, bit-packed 2/4/8-bit middle tiles, and FP16 recent tokens with **0 `materialize()` calls** (`128.0×` lower peak scratchpad at `S = 4096, BN = 32`), algebraic per-channel Key Dot-FMA fusion (`q · (c*s + z) = (q*s) · c + (q · z)`), native `DivMerge` `log(token_weights)` bias, Split-KV LSE reduction, and exact recomputation backward (`dQ/dK/dV`).
+2. **Schedule-Specialized Triton Synthesizer & Dual Verification Gate (`triton_codegen.py` + `verifier.py`)**: Emits compilable ~236-line dual `@triton.jit` decode + Split-KV reduction kernels (**`11/11` masked `tl.load`, `0` unmasked**), enforced by a deterministic AST/SRAM safety linter and a 29-case multi-regime differential numerical verifier (non-power-of-two lengths, `±12` logit spikes, `scale == 0` groups, gradients, and *Integer Alibi* Top-1 argmax parity).
+3. **Verifier-Gated Arbor UCB1 Optimization-Tree Search (`specs.py` + `verifier.py`)**: Explores `FusedAttentionSchedule` mutations over `A100` / `H100` / `B200` profiles with **hard `0.0` reward** on any lint or numerical failure.
+
+<p align="center">
+  <img src="docs/kernel_codesign_frontier.png" alt="Antares Lab v0.7 AI-Driven HW/SW Co-Design: Zero-Materialization Scratchpad, H100/B200 Roofline Scaling, Arbor UCB1 Search, and Differential Equivalence Gate" width="100%" />
+</p>
+
+### Verified v0.7 HW/SW Co-Design Highlights (`benchmarks/results/kernel_codesign_local.json`)
+
+Reproduce in ~4 s via `antares-lab bench-kernels --config configs/kernel_codesign_local.yaml` (PyTorch `2.15.0`, `MPS Backend`, `float32`, `seed=42`; live CUDA + Triton H100/B200 recipe in `benchmarks/cloud_gpu/run_kernel_codesign_h100.sh`, `$0.35–$0.75/run` on H100):
+
+| Co-Design Dimension | Verified Metric (`v0.7.0` Measured) | Baseline / Comparison |
+| :--- | :--- | :--- |
+| **Zero-Materialization Scratchpad** (`Suite A`, `S=4096`) | **`128.0×`** scratchpad cut (`16,384 → 128 KB` at `BN=32`); **`85.3×`** with `DivMerge` + `SKV=4` (`192 KB`) | Worst error **`1.49e-07`**, cosine **`1.000000`**, Top-1 argmax **`100.0%`**, `0` `materialize()` calls |
+| **Differential Equivalence & Fault Gate** (`Suite B`) | **`29/29 PASS`** across Online SDPA Fwd+Bwd, 8/4/2-bit `Sink-KIVI` Fwd+`dQ`, & accel (fwd `<=9.36e-06`, bwd `<=2.67e-05`, Top-1 **`100%`**) | **`4/4 (100%)`** injected faults rejected (unmasked `tl.load`, `torch.item()`, A100 SRAM overflow, dropped `DivMerge` weights) |
+| **Arbor UCB1 Search · `H100 SXM`** (`Suite C`, `S=16384`) | 4-bit **`28.45×`** (`6.99×` HBM, `97.0%` SM eff) · 2-bit **`30.76×`** (**beats Random `29.54×`**, `10.63×` HBM) | All winning schedules emit **`11/11` masked `tl.load`** (`0` unmasked) |
+| **Arbor UCB1 Search · `B200 SXM`** (`Suite C`, `S=16384`) | 4-bit **`14.89×`** (`6.99×` HBM, `86.5%` SM eff) · 2-bit **`15.20×`** (**beats Random `13.63×`**, `10.63×` HBM) | Exposes launch-overhead floor (`7.0 μs` vs `~1.0 μs` HBM3e) motivating persistent kernels |
+
+---
+
+## 2. Dynamic Multi-Slice Budgeting & Cross-Layer Progressive VLM Pruning — v0.6
 
 > Full 4D complexity derivation, active-set water-filling & Hamilton rounding invariants, $O(T_{\text{suffix}} \cdot S)$ cross-attention extraction, cumulative `DivMerge` mass conservation & H100 7B-class scaling recipe: **[Architecture Blueprint RFC (English)](docs/architecture/dynamic-progressive-vlm-pruning.md)** | **[架构蓝图 RFC (简体中文)](docs/architecture/dynamic-progressive-vlm-pruning.zh-CN.md)**
 
@@ -62,7 +90,7 @@ Reproduce in ~18.5 s via `antares-lab bench-vlm-dynamic --config configs/dynamic
 
 ---
 
-## 2. Layer-Skip Self-Speculative Decoding × PRM Test-Time Scaling (`SpecTTS`) — v0.5
+## 3. Layer-Skip Self-Speculative Decoding × PRM Test-Time Scaling (`SpecTTS`) — v0.5
 
 > Full lossless rejection-sampling proof, KV-reuse early-exit rollback invariants, inverted-U throughput law, compute-optimal crossover analysis & Loop-Transformer outlook: **[Architecture Blueprint RFC (English)](docs/architecture/self-speculative-tts.md)** | **[架构蓝图 RFC (简体中文)](docs/architecture/self-speculative-tts.zh-CN.md)**
 
@@ -90,7 +118,7 @@ Reproduce via `antares-lab bench-spec-tts --config configs/spec_tts_local.yaml` 
 
 ---
 
-## 3. Native Sparse Attention (`NSA`) & `Sink-KIVI` Co-Design (`antares_lab.generative.sparse_attention`) — v0.3
+## 4. Native Sparse Attention (`NSA`) & `Sink-KIVI` Co-Design (`antares_lab.generative.sparse_attention`) — v0.3
 
 > Full mathematical causality invariants, GQA hardware tiling, `G = l'` paged KV-cache alignment & honest scope boundaries: **[Architecture Blueprint RFC (English)](docs/architecture/native-sparse-attention.md)** | **[架构蓝图 RFC (简体中文)](docs/architecture/native-sparse-attention.zh-CN.md)**
 
@@ -137,7 +165,7 @@ Reproduce via `antares-lab bench-sparse --config configs/sparse_attn_local.yaml`
 
 ---
 
-## 4. Million-Scale End-to-End Generative Recommendation Agent (`antares_lab.rec_agent`) — v0.2 → v0.4
+## 5. Million-Scale End-to-End Generative Recommendation Agent (`antares_lab.rec_agent`) — v0.2 → v0.4
 
 > Full industrial system design, 1M CSR/Bitset Trie & ETEGRec co-design measurements, P99 ≤ 80 ms serving latency budget & GRPO reward-hacking playbook: **[Architecture Blueprint RFC (English)](docs/architecture/generative-rec-agent.md)** | **[架构蓝图 RFC (简体中文)](docs/architecture/generative-rec-agent.zh-CN.md)**
 
@@ -183,7 +211,7 @@ Reproduce in ~30 seconds with `antares-lab bench-rec --config configs/rec_agent_
 
 ---
 
-## 5. Sink-Aware Asymmetric KV-Cache Quantization & `DivMerge` Co-Design (`antares_lab.generative.kv_quant`) — v0.2
+## 6. Sink-Aware Asymmetric KV-Cache Quantization & `DivMerge` Co-Design (`antares_lab.generative.kv_quant`) — v0.2
 
 LLM/VLM Key caches exhibit persistent **channel-level outliers** while Value caches exhibit **token-level outliers**, and the initial attention-sink tokens absorb >40% of softmax attention mass. `AsymmetricKVQuantizer` implements **real `uint8` bit-packed 2/4/8-bit quantization** (per-channel grouped Keys + per-token grouped Values) with exact FP16 preservation on attention-sink and recent-window tokens — and composes directly with `DivMerge`'s `log(token_weights)` proportional attention.
 
@@ -219,7 +247,7 @@ LLM/VLM Key caches exhibit persistent **channel-level outliers** while Value cac
 
 ---
 
-## 6. Training-Free VLM Vision Token Pruning & `DivMerge` (`antares_lab.generative.vision_token_pruning`) — v0.1
+## 7. Training-Free VLM Vision Token Pruning & `DivMerge` (`antares_lab.generative.vision_token_pruning`) — v0.1
 
 `DivMergePruner` runs a vectorized two-stage training-free compression pass over any visual feature sequence $X \in \mathbb{R}^{B \times N \times D}$:
 1. **Batched Saliency × Cosine-Diversity (MMR) Anchor Selection** combining normalized saliency, cosine novelty, and cluster density.
@@ -264,37 +292,41 @@ uv pip install -e ".[dev]"
 npx skills add antares-ethan/antares-lab --skill antares-lab
 ```
 
-### Reproduce All Eight Benchmarks via CLI
+### Reproduce All Nine Benchmarks via CLI
 
 ```bash
 # Inspect resolved accelerator (CUDA -> MPS -> CPU)
 antares-lab info
 
-# 1. Dynamic Multi-Slice Budgeting & Cross-Layer Progressive VLM Pruning x Sink-KIVI (v0.6)
+# 1. AI-Driven HW/SW Kernel Co-Design: Fused Sink-KIVI, Equivalence Gate & Arbor Search (v0.7)
+antares-lab bench-kernels --config configs/kernel_codesign_local.yaml
+
+# 2. Dynamic Multi-Slice Budgeting & Cross-Layer Progressive VLM Pruning x Sink-KIVI (v0.6)
 antares-lab bench-vlm-dynamic --config configs/dynamic_progressive_local.yaml
 
-# 2. GLM-5.4 Loop Transformer 48h Study (Progressive Gating x Hybrid KV x Loop Self-Spec)
+# 3. GLM-5.4 Loop Transformer 48h Study (Progressive Gating x Hybrid KV x Loop Self-Spec)
 antares-lab bench-loop --config configs/glm54_loop_local.yaml
 
-# 3. SpecTTS Co-Design: Layer-Skip Self-Speculative x Neural PRM Test-Time Scaling (v0.5)
+# 4. SpecTTS Co-Design: Layer-Skip Self-Speculative x Neural PRM Test-Time Scaling (v0.5)
 antares-lab bench-spec-tts --config configs/spec_tts_local.yaml
 
-# 4. Million-Scale Rec-Agent Co-Design: 1M CSR Trie x Sink-KIVI x ETEGRec (v0.4)
+# 5. Million-Scale Rec-Agent Co-Design: 1M CSR Trie x Sink-KIVI x ETEGRec (v0.4)
 antares-lab bench-rec-scale --config configs/rec_agent_scale_local.yaml
 
-# 5. Native Sparse Attention (NSA) Scaling, NIAH & Sink-KIVI Co-Design (v0.3)
+# 6. Native Sparse Attention (NSA) Scaling, NIAH & Sink-KIVI Co-Design (v0.3)
 antares-lab bench-sparse --config configs/sparse_attn_local.yaml
 
-# 6. VLM Vision Token Pruning & DivMerge Pareto + 2D Map
+# 7. VLM Vision Token Pruning & DivMerge Pareto + 2D Map
 antares-lab bench --config configs/local_mps.yaml
 
-# 7. Sink-Aware KV-Cache Quantization & DivMerge x Sink-KIVI Co-Design
+# 8. Sink-Aware KV-Cache Quantization & DivMerge x Sink-KIVI Co-Design
 antares-lab bench-kv --config configs/kv_quant_local.yaml
 
-# 8. End-to-End Generative Recommendation Agent (RQ-VAE -> SFT -> GRPO -> Agent)
+# 9. End-to-End Generative Recommendation Agent (RQ-VAE -> SFT -> GRPO -> Agent)
 antares-lab bench-rec --config configs/rec_agent_local.yaml
 
 # Scale to CUDA A100/H100/B200 clusters (see benchmarks/cloud_gpu/ for cost-bounded scripts)
+antares-lab bench-kernels --config configs/kernel_codesign_cuda.yaml
 antares-lab bench-vlm-dynamic --config configs/dynamic_progressive_cuda.yaml
 antares-lab bench-loop --config configs/glm54_loop_cuda.yaml
 antares-lab bench-spec-tts --config configs/spec_tts_cuda.yaml
@@ -309,9 +341,11 @@ antares-lab bench-rec --config configs/rec_agent_cuda.yaml
 ```python
 import torch
 from antares_lab import (
+    ArborKernelSearchOptimizer,
     CandidateTrajectory,
     DivMergePruner,
     EntropyDynamicBudgetAllocator,
+    FusedAttentionSchedule,
     HuggingFaceVisionPrunerHook,
     LayerSkipCausalLM,
     LayerSkipSpecConfig,
@@ -324,9 +358,30 @@ from antares_lab import (
     build_kv_quantizer,
     build_progressive_schedule,
     build_sparse_attention,
+    estimate_fused_attention_roofline,
+    fused_sink_kivi_decode_attention,
     plan_dynamic_image_slices,
+    synthesize_triton_sink_kivi_kernel,
     weighted_majority_vote,
 )
+
+# 0. AI-Driven HW/SW Kernel Co-Design: Zero-Materialization Sink-KIVI & Triton Synthesis (v0.7)
+sched_k = FusedAttentionSchedule(block_n=64, block_d=64, split_kv=16, use_dot_fma_fusion=True)
+roof = estimate_fused_attention_roofline(
+    sched_k,
+    batch_size=2,
+    num_q_heads=32,
+    num_kv_heads=4,
+    q_len=1,
+    seq_len=16384,
+    head_dim=64,
+    bits=4,
+    hardware="h100_sxm",
+)
+triton_art = synthesize_triton_sink_kivi_kernel(
+    sched_k, bits=4, head_dim=64, group_size=32, hardware="h100_sxm"
+)
+assert triton_art.lint_report.passed and triton_art.lint_report.unmasked_loads == 0
 
 # 1. Dynamic Multi-Slice Budgeting & Cross-Layer Progressive VLM Prefill (v0.6)
 slices = plan_dynamic_image_slices([(560, 560), (1120, 1120)], tile_max_tokens=576)
@@ -394,6 +449,8 @@ split = StructuredRecBenchmark().build()
 ```text
 antares-lab/
 ├── configs/
+│   ├── kernel_codesign_local.yaml          # v0.7 HW/SW kernel co-design local benchmark
+│   ├── kernel_codesign_cuda.yaml           # Scaled 7B/70B GQA D=128 FP16 CUDA+Triton config
 │   ├── local_mps.yaml                      # Vision token pruning local MPS/CPU benchmark
 │   ├── cuda_a100_7b.yaml                   # 7B+ VLM CUDA ablation config
 │   ├── dynamic_progressive_local.yaml      # v0.6 Multi-image dynamic & progressive VLM benchmark
@@ -410,6 +467,7 @@ antares-lab/
 │   ├── glm54_loop_local.yaml               # GLM-5.4 Loop Transformer 48h empirical benchmark
 │   └── glm54_loop_cuda.yaml                # Scaled CUDA Loop Transformer benchmark config
 ├── benchmarks/
+│   ├── bench_kernel_codesign.py            # v0.7 Fused Sink-KIVI, equivalence & Arbor search suite
 │   ├── bench_vision_pruning.py
 │   ├── bench_dynamic_progressive_pruning.py # v0.6 Multi-slice dynamic & progressive VLM suite
 │   ├── bench_kv_quant.py
@@ -419,8 +477,9 @@ antares-lab/
 │   ├── bench_spec_tts.py                   # v0.5 Layer-Skip Self-Spec x PRM TTS co-design benchmark
 │   ├── bench_loop_transformer.py           # GLM-5.4 Loop Transformer empirical analysis
 │   ├── cloud_gpu/                          # Plug-and-play H100/A100/B200 scripts (<= $15/run)
-│   └── results/                            # Real verified JSON outputs for all 8 suites
+│   └── results/                            # Real verified JSON outputs for all 9 suites
 ├── docs/
+│   ├── kernel_codesign_frontier.png         # v0.7 HW/SW kernel co-design & Arbor search 4-panel chart
 │   ├── dynamic_progressive_vlm_frontier.png # v0.6 Dynamic multi-slice & progressive VLM 4-panel chart
 │   ├── glm54_loop_transformer_analysis.png  # GLM-5.4 Loop Transformer 48h 4-panel chart
 │   ├── spec_tts_frontier.png                # v0.5 Layer-Skip Self-Spec x PRM TTS 4-panel chart
@@ -431,6 +490,8 @@ antares-lab/
 │   ├── kv_quant_codesign.png                # Sink-KIVI ablation & 20.2x co-design frontier
 │   ├── rec_agent_ablation.png               # GRPO learning curve & 5-system Rec-Agent ablation
 │   └── architecture/
+│       ├── hw-sw-kernel-codesign.md                 # AI-Driven HW/SW Kernel Co-Design RFC (EN, v0.7)
+│       ├── hw-sw-kernel-codesign.zh-CN.md           # AI 驱动软硬件协同与融合算子 RFC (ZH, v0.7)
 │       ├── dynamic-progressive-vlm-pruning.md       # Dynamic & Progressive VLM RFC (EN, v0.6)
 │       ├── dynamic-progressive-vlm-pruning.zh-CN.md # 多图动态与渐进式 VLM 剪枝 RFC (ZH, v0.6)
 │       ├── glm54-loop-transformer-48h-report.md     # GLM-5.4 48h Loop Report (EN)
@@ -442,16 +503,17 @@ antares-lab/
 │       ├── generative-rec-agent.md                  # Industrial Architecture Blueprint RFC (EN, v0.4)
 │       └── generative-rec-agent.zh-CN.md            # 端到端生成式推荐智能体架构蓝图 RFC (ZH, v0.4)
 ├── src/antares_lab/
-│   ├── cli.py                              # `info`, `bench`, `bench-vlm-dynamic`, `bench-kv`, `bench-sparse`, `bench-rec`, `bench-rec-scale`, `bench-spec-tts`, `bench-loop`
+│   ├── cli.py                              # `info`, `bench`, `bench-kernels`, `bench-vlm-dynamic`, `bench-kv`, `bench-sparse`, `bench-rec`, `bench-rec-scale`, `bench-spec-tts`, `bench-loop`
 │   ├── core/                               # Device resolver, seeding, synced profiler, reporters
 │   ├── decision/                           # GRPOOptimizer + k3 KL, ProcessRewardScorer & TTS verifiers
+│   ├── kernels/                            # v0.7 Fused Sink-KIVI/SDPA, Triton synthesizer + AST linter, differential verifier, Arbor UCB1 search
 │   ├── generative/
 │   │   ├── vision_token_pruning/           # DivMerge, dynamic multi-slice allocator, progressive prefill stack, HF hook
 │   │   ├── kv_quant/                       # Real bit-packed Sink-KIVI quantizer & GQA cache
 │   │   ├── sparse_attention/               # Three-branch NSA, GQA selection, NIAH & Sink-KIVI co-design
 │   │   └── speculative/                    # Layer-Skip Self-Speculative, Loop Transformer & SpecTTS suite
 │   └── rec_agent/                          # RQ-VAE, CSR/Bitset Trie, ETEGRec, Sink-KIVI serving, GRPO, Agent
-└── tests/                                  # 245+ unit, dynamic progressive VLM, Loop, SpecTTS, NSA, CSR Trie, ETEGRec, GRPO & CLI tests
+└── tests/                                  # 280+ unit, kernel synthesis, dynamic VLM, Loop, SpecTTS, NSA, CSR Trie, ETEGRec, GRPO & CLI tests
 ```
 
 ---
@@ -464,7 +526,7 @@ antares-lab/
   - [x] **v0.3**: **Native Sparse Attention (`NSA`)** three-branch dynamic sparse attention (overlapping compressed coarse + GQA-shared selected fine blocks + chunked sliding window + learnable sigmoid gates) + `NSA × Sink-KIVI` `G = l'` co-design (`18.21×` eff. decode BW) + bilingual Architecture Blueprint RFC.
   - [x] **v0.5**: **SpecTTS** — Zero-auxiliary-model Layer-Skip Self-Speculative Decoding (exact lossless rejection sampling + KV/hidden reuse, `1.93×` wall-clock speedup) × Neural `ProcessRewardScorer` Test-Time Compute Scaling (`45.3% → 85.8%`, `+12.6 pp` equal-latency gain) + GLM-5.4 Loop Transformer 48h empirical report + bilingual RFCs & 7B-class CUDA recipes.
   - [x] **v0.6**: **Dynamic Multi-Slice Token Budgeting & Cross-Layer Progressive VLM Pruning** — Qwen2.5-VL native tiling + 4D entropy water-filling (`+35.9 pp` FG recall, `100%` at 50%), `Hybrid Dynamic + Pyramid` progressive prefill (`1.48×–1.83×` TTFT speedup, `90.3%` FG recall vs `1.7%` FastV collapse), cumulative `DivMerge` mass conservation & `Progressive × Sink-KIVI` (`6.16×–7.54×` 4-bit / `11.18×` 2-bit KV compression) + bilingual RFC & H100 recipe.
-  - [ ] **v0.7**: AI-driven HW/SW co-design — Triton/CUDA fused kernel synthesis & numerical equivalence verification framework (attention / `Sink-KIVI` dequantization) + H100/B200 bandwidth recipes.
+  - [x] **v0.7**: **AI-Driven HW/SW Kernel Co-Design (`antares_lab.kernels`)** — Zero-materialization `Sink-KIVI` fused decode (`128.0×` scratchpad cut, `1.49e-07` worst error, `DivMerge` + Dot-FMA + recomputation backward), schedule-specialized Triton `@triton.jit` synthesizer + deterministic AST/SRAM safety linter, `29/29` differential numerical equivalence + `4/4` adversarial reward-hacking rejection, verifier-gated Arbor UCB1 search (`28.45×–30.76×` H100 / `14.89×–15.20×` B200 16K roofline, `11/11` masked loads), bilingual RFC, `antares-lab bench-kernels` CLI & H100/B200 Triton recipe.
   - [ ] **v0.8**: Formal/property verification × coding agent reliability benchmarks (long-horizon recovery, assertion integrity, sandbox invariants).
 - **Track 2 & Track 3 — Decision RL & Generative Recommendation Agent (`antares_lab.decision`, `antares_lab.rec_agent`)**
   - [x] **v0.1**: Critic-free `GRPOOptimizer` (group-relative advantages, Dr. GRPO, Schulman-$k_3$ KL, DAPO Clip-Higher).

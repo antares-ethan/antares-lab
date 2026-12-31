@@ -235,6 +235,44 @@ def _cmd_bench_vlm_dynamic(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_bench_kernels(args: argparse.Namespace) -> int:
+    from antares_lab.kernels.benchmark import (
+        load_kernel_codesign_config,
+        run_kernel_codesign_benchmark,
+    )
+
+    cfg = load_kernel_codesign_config(args.config)
+    report = run_kernel_codesign_benchmark(
+        cfg,
+        device_override=args.device,
+        generate_plots=not args.no_plots,
+        base_dir=Path(args.root_dir) if args.root_dir else None,
+    )
+    hw = report.hardware
+    sa = report.suite_a_meta
+    sb = report.suite_b_meta
+    sc = report.suite_c_meta
+    print(
+        f"Suite: {report.suite_name} | Device: {hw['device_name']} | "
+        f"PyTorch {hw['torch_version']} ({hw['dtype']})"
+    )
+    print(
+        f"Summary: Peak Scratch Cut={sa['max_scratch_memory_reduction']:.1f}x | "
+        f"Equivalence={sb['total_equivalence_passed']}/{sb['total_equivalence_cases']} PASS | "
+        f"Faults Rejected={sb['adversarial_faults_rejected']}/{sb['adversarial_faults_injected']} | "
+        f"H100 4-bit={sc['h100_4bit_best_speedup']:.2f}x | "
+        f"B200 2-bit={sc['b200_2bit_best_speedup']:.2f}x"
+    )
+    print("\n### Suite A · Zero-Materialization Sink-KIVI Decode\n")
+    print(report.to_markdown_suite_a())
+    print("\n### Suite B · Differential Equivalence & Adversarial Gate\n")
+    print(report.to_markdown_suite_b())
+    print("\n### Suite C · Verifier-Gated Arbor UCB1 Search & Roofline\n")
+    print(report.to_markdown_suite_c())
+    print(f"\n### Suite D · Live CUDA + Triton Probe: {report.suite_d_live_triton.get('status')}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="antares-lab",
@@ -384,6 +422,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_vlm_dyn.add_argument("--no-plots", action="store_true", help="Skip PNG chart generation.")
     p_vlm_dyn.add_argument("--root-dir", default=None, help="Output base directory (default: CWD).")
     p_vlm_dyn.set_defaults(func=_cmd_bench_vlm_dynamic)
+
+    p_kernels = sub.add_parser(
+        "bench-kernels",
+        help=(
+            "Run the v0.7 AI-Driven HW/SW Kernel Co-Design benchmark "
+            "(Zero-Materialization Sink-KIVI, Differential Equivalence & Arbor Search)."
+        ),
+    )
+    p_kernels.add_argument(
+        "--config",
+        default="configs/kernel_codesign_local.yaml",
+        help="Path to YAML HW/SW kernel co-design benchmark configuration.",
+    )
+    p_kernels.add_argument(
+        "--device", default=None, help="Override config device (auto/cuda/mps/cpu)."
+    )
+    p_kernels.add_argument("--no-plots", action="store_true", help="Skip PNG chart generation.")
+    p_kernels.add_argument("--root-dir", default=None, help="Output base directory (default: CWD).")
+    p_kernels.set_defaults(func=_cmd_bench_kernels)
 
     return parser
 
